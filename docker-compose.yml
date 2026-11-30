@@ -1,0 +1,45 @@
+name: assistente-estudos
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB no .env}
+    ports:
+      # 127.0.0.1: acessível só neste computador, não pela rede
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      # Na primeira execução, o Postgres usa um servidor temporário que não
+      # aceita TCP. O -h evita considerar o banco pronto antes da hora.
+      # $$ faz a variável ser lida dentro do contêiner.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      # Na rede do Compose, o nome do serviço é o endereço do banco
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      # Alterações feitas no Windows podem não gerar eventos no contêiner.
+      # Com polling, o --reload consegue detectá-las.
+      WATCHFILES_FORCE_POLLING: "true"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8001}:8000"
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/tests:/app/tests
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db_data:

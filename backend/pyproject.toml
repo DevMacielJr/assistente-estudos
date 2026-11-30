@@ -1,0 +1,43 @@
+[project]
+name = "assistente-estudos-backend"
+version = "0.1.0"
+description = "API do assistente de estudos com IA"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.165,<0.166",
+    "psycopg[binary]>=3.3,<4",
+    "pydantic-settings>=2.16,<3",
+    "sqlalchemy>=2.1,<2.2",
+    "uvicorn[standard]>=0.55,<0.56",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.17,<3",
+    "mypy>=2.4,<3",
+    "pytest>=9.2,<10",
+    "ruff>=0.17,<0.18",
+]
+
+[tool.uv]
+# É uma aplicação, não uma biblioteca para publicar
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+markers = ["integration: precisa do Postgres em execução"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# Erros, imports, nomes, sintaxe moderna, bugs comuns e simplificações
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+plugins = ["pydantic.mypy"]

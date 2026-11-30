@@ -1,0 +1,155 @@
+# Assistente de Estudos com IA
+
+Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
+
+> 🚧 **Em desenvolvimento.** A estrutura inicial está pronta: API, banco e testes. O envio de PDFs e as perguntas ainda não foram implementados. Veja o [roteiro](#roteiro).
+
+## Prints
+
+_Os prints serão incluídos quando a interface estiver pronta._
+
+<!--
+![Envio de PDF](docs/images/upload.png)
+![Resposta com fontes](docs/images/resposta.png)
+-->
+
+## Tecnologias
+
+| Camada | Tecnologia | Situação |
+|---|---|---|
+| Back-end | Python 3.13 e FastAPI | Estrutura pronta |
+| Banco | PostgreSQL 17 e pgvector | Em execução; tabelas na etapa 2 |
+| Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Etapa 4 |
+| Respostas | API do Claude (`claude-sonnet-5-5`) | Etapa 6 |
+| Front-end | React, Vite e TypeScript | Etapa 7 |
+| Ambiente e qualidade | Docker Compose, uv, pytest, Ruff e mypy | Configurados para o back-end |
+
+## Como rodar
+
+**Pré-requisitos:** Git e Docker com Docker Compose. Não é preciso instalar Python nem PostgreSQL.
+
+1. Clone o repositório e entre na pasta do projeto.
+2. Crie o arquivo `.env`:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+3. No `.env`, troque o valor de `POSTGRES_PASSWORD`. As chaves de API ainda não são necessárias.
+4. Inicie o projeto:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+5. Acesse:
+   - Verificação da API e do banco: <http://localhost:8001/api/health>
+   - Documentação interativa: <http://localhost:8001/docs>
+
+O primeiro acesso pode falhar por alguns segundos, enquanto a API inicia. Se uma porta já estiver em uso, altere `BACKEND_PORT` ou `DB_PORT` no `.env` e execute o passo 4 de novo.
+
+### Comandos úteis
+
+```bash
+docker compose logs -f backend   # acompanha os logs da API
+docker compose down              # encerra os contêineres e mantém os dados
+docker compose down -v           # encerra os contêineres e APAGA os dados do banco
+```
+
+> **Senha do banco:** `POSTGRES_PASSWORD` só define a senha quando o banco é criado. Depois disso, mudar o valor no `.env` não muda a senha do banco e impede a API de se conectar. Altere a senha também no PostgreSQL ou, se puder perder os dados, recrie o banco com `docker compose down -v`.
+
+## Testes e qualidade
+
+Com o projeto em execução:
+
+```bash
+docker compose exec backend pytest                         # todos os testes
+docker compose exec backend pytest -m "not integration"    # só os que não usam o banco
+docker compose exec backend ruff check .                   # problemas no código
+docker compose exec backend ruff format --check .          # formatação
+docker compose exec backend mypy app tests                 # tipos
+```
+
+### Mudança de dependências
+
+Depois de editar o `backend/pyproject.toml`, atualize o `uv.lock` e reconstrua a imagem. No PowerShell:
+
+```powershell
+docker run --rm -v "${PWD}/backend:/work" -w /work ghcr.io/astral-sh/uv:0.13.10-python3.13-trixie-slim uv lock
+docker compose up -d --build
+```
+
+## Arquitetura
+
+### Situação atual
+
+```text
+Navegador ──HTTP──> FastAPI (backend) ──SQL──> PostgreSQL + pgvector (db)
+```
+
+```text
+backend/
+├── app/
+│   ├── api/       # rotas HTTP e dependências
+│   ├── core/      # configurações
+│   ├── db/        # conexão e sessões
+│   ├── schemas/   # formatos das respostas da API
+│   └── main.py    # criação da aplicação
+└── tests/
+    ├── unit/         # não usam o banco
+    └── integration/  # usam o PostgreSQL
+```
+
+### Fluxo planejado para a Fase 1
+
+A aplicação usará RAG (*Retrieval-Augmented Generation*): primeiro busca os trechos relevantes e depois gera a resposta com base neles.
+
+```text
+Envio:    PDF → texto por página → chunks → embeddings → PostgreSQL
+Pergunta: pergunta → embedding → busca vetorial → Claude → resposta com fontes
+```
+
+O número da página não será escrito pelo modelo. O back-end ligará cada citação ao chunk enviado e buscará a página no banco.
+
+## Decisões técnicas
+
+### Em uso
+
+- **Banco acessado de forma síncrona:** o código fica mais simples. As rotas usam `def`, e o FastAPI as executa em threads para não travar o event loop.
+- **Sessão como dependência:** cada requisição recebe uma sessão, que pode ser substituída nos testes.
+- **Configurações validadas:** o Pydantic aponta as configurações obrigatórias que faltarem. A URL do banco aceita senhas com caracteres especiais.
+- **Verificação do banco:** `/api/health` faz uma consulta real. Se ela falhar, a rota retorna `503`, e os detalhes ficam só nos logs.
+- **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
+- **Acesso local:** a API e o banco só aceitam conexões deste computador, pois ainda não há login. A API não é executada como root.
+
+### Planejadas para a Fase 1
+
+- **Embeddings com `voyage-4`:** o modelo é multilíngue e dispensa rodar outro modelo no servidor, o que simplifica o deploy. Em troca, o texto é enviado a um serviço externo.
+- **Chunks de até 1.500 caracteres, com cerca de 200 de sobreposição:** são valores iniciais, que serão avaliados na Fase 5. Um chunk não passa de uma página para outra, para que cada citação tenha uma página exata.
+- **Busca exata por cosseno:** deve atender a alguns milhares de chunks sem as perdas de um índice aproximado. O HNSW só será adotado se as medições justificarem.
+- **`claude-sonnet-5-5` como modelo padrão:** o modelo é definido no `.env` e será comparado ao `claude-opus-5-5` na Fase 5. Recusas e respostas cortadas pelo limite de tokens terão mensagens claras, sem troca automática de modelo.
+
+## Privacidade e segurança
+
+- O `.env` contém segredos e é ignorado pelo Git. As chaves de API ficarão só no back-end.
+- **Quando as funções de IA estiverem prontas**, o texto dos PDFs e as perguntas serão enviados à Voyage AI. As perguntas e os trechos encontrados serão enviados à Anthropic. Não use materiais confidenciais ou que você não possa compartilhar com esses serviços.
+
+## Roteiro
+
+### Fase 1: MVP
+
+- [x] 1. Estrutura, Docker, API e conexão com o banco
+- [ ] 2. Tabelas e migrações
+- [ ] 3. Extração de texto e divisão em chunks
+- [ ] 4. Embeddings e envio de PDFs
+- [ ] 5. Busca vetorial
+- [ ] 6. Respostas com citações
+- [ ] 7. Interface web
+- [ ] 8. Revisão, prints e documentação
+
+### Próximas fases
+
+- [ ] **Fase 2:** disciplinas e lista de documentos
+- [ ] **Fase 3:** cadastro, login e materiais separados por usuário
+- [ ] **Fase 4:** flashcards e simulados
+- [ ] **Fase 5:** avaliação das respostas, tratamento de erros e deploy
