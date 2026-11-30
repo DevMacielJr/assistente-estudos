@@ -9,12 +9,14 @@ dependencies = [
     "pgvector>=0.5.1,<0.6",
     "psycopg[binary]>=3.3,<4",
     "pydantic-settings>=2.16,<3",
+    "pypdfium2>=5.15,<6",
     "sqlalchemy>=2.1,<2.2",
     "uvicorn[standard]>=0.55,<0.56",
 ]
 
 [dependency-groups]
 dev = [
+    "fpdf2>=2.8,<3",
     "httpx2>=2.17,<3",
     "mypy>=2.4,<3",
     "pytest>=9.2,<10",
@@ -47,3 +49,8 @@ known-third-party = ["alembic"]
 strict = true
 python_version = "3.13"
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# O pypdfium2 não inclui informações de tipos
+module = ["pypdfium2.*"]
+ignore_missing_imports = true

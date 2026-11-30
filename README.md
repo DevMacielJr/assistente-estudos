@@ -2,7 +2,7 @@
 
 Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial e as tabelas do banco estão prontas. O envio de PDFs e as perguntas ainda não foram implementados. Veja o [roteiro](#roteiro).
+> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto e a divisão em chunks estão prontas. O envio de PDFs e as perguntas ainda não foram implementados. Veja o [roteiro](#roteiro).
 
 ## Prints
 
@@ -19,6 +19,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
 |---|---|---|
 | Back-end | Python 3.13 e FastAPI | Estrutura pronta |
 | Banco | PostgreSQL 17 e pgvector | Tabelas e migrações (Alembic) prontas |
+| Leitura de PDF | pypdfium2 | Extração e divisão em chunks prontas |
 | Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Etapa 4 |
 | Respostas | API do Claude (`claude-sonnet-5-5`) | Etapa 6 |
 | Front-end | React, Vite e TypeScript | Etapa 7 |
@@ -63,6 +64,17 @@ docker compose down -v           # encerra os contêineres e APAGA os dados do b
 ```
 
 > **Senha do banco:** `POSTGRES_PASSWORD` só define a senha quando o banco é criado. Depois disso, mudar o valor no `.env` não muda a senha do banco e impede a API de se conectar. Altere a senha também no PostgreSQL ou, se puder perder os dados, recrie o banco com `docker compose down -v` e repita os passos 4 e 5.
+
+### Ver os chunks de um PDF
+
+Este comando mostra como um PDF é dividido. Ele não usa o banco, chaves de API nem serviços externos. Copie o arquivo para o contêiner e execute:
+
+```bash
+docker compose cp "caminho/do/arquivo.pdf" backend:/tmp/amostra.pdf
+docker compose exec backend python -m app.cli.preview_chunks /tmp/amostra.pdf
+```
+
+Use `--page 3` para ver só uma página ou `--max-chars 800 --overlap 100` para testar outros tamanhos. A cópia fica no contêiner até ele ser removido ou recriado.
 
 ## Testes e qualidade
 
@@ -114,9 +126,11 @@ backend/
 ├── alembic/       # migrações do banco
 ├── app/
 │   ├── api/       # rotas HTTP e dependências
-│   ├── core/      # configurações
+│   ├── cli/       # comandos para o terminal
+│   ├── core/      # configurações e erros
 │   ├── db/        # conexão, sessões e modelos
 │   ├── schemas/   # formatos das respostas da API
+│   ├── services/  # extração de texto e divisão em chunks
 │   └── main.py    # criação da aplicação
 └── tests/
     ├── unit/         # não usam o banco
@@ -181,15 +195,27 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Poucos índices:** os índices das constraints `UNIQUE` também atendem às buscas pelas chaves estrangeiras. Ainda não há índice vetorial.
 - **Migrações executadas por comando:** a estrutura do banco só muda quando alguém decide, e não sempre que a API inicia.
 - **Testes isolados:** cada execução usa as migrações reais em bancos temporários. Nos testes dos modelos, cada teste roda em uma transação desfeita no final.
+- **`pypdfium2` para ler PDFs:** extrai o texto por página e tem licença permissiva. O PDFium não é seguro com threads, então um `Lock` permite só uma leitura por vez em cada processo.
+- **Limpeza sem mudar o sentido:** o código une palavras hifenizadas no fim da linha, separa letras ligadas (`ﬁ` vira `fi`) e remove caracteres que o PostgreSQL não aceita. Usa a normalização NFC porque a NFKC transformaria `x²` em `x2`.
+- **Páginas sem texto:** elas são mantidas para preservar a numeração. Um PDF sem nenhum texto é recusado.
+- **Chunks de até 1.500 caracteres, com até 200 de sobreposição:** são valores iniciais, que serão avaliados na Fase 5. Chunks grandes misturam assuntos, e pequenos perdem contexto. A sobreposição ajuda quando uma ideia fica dividida entre dois chunks.
+- **Cortes em pontos naturais:** a ordem de preferência é fim de parágrafo, frase, linha e palavra. Como a extração pode perder as linhas em branco entre parágrafos, o corte por frase é importante. O corte só acontece na segunda metade do limite, para evitar chunks muito pequenos. Só o último trecho da página pode ser menor.
+- **Um chunk, uma página:** um chunk não passa de uma página para outra, então cada citação tem uma página exata. Em troca, uma explicação que continua na página seguinte fica dividida.
 - **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
 - **Acesso local:** a API e o banco só aceitam conexões deste computador, pois ainda não há login. A API não é executada como root.
 
 ### Planejadas para a Fase 1
 
 - **Embeddings com `voyage-4`:** o modelo é multilíngue e dispensa rodar outro modelo no servidor, o que simplifica o deploy. Em troca, o texto é enviado a um serviço externo.
-- **Chunks de até 1.500 caracteres, com cerca de 200 de sobreposição:** são valores iniciais, que serão avaliados na Fase 5. Um chunk não passa de uma página para outra, para que cada citação tenha uma página exata.
 - **Busca exata por cosseno:** deve atender a alguns milhares de chunks sem as perdas de um índice aproximado. O HNSW só será adotado se as medições justificarem.
 - **`claude-sonnet-5-5` como modelo padrão:** o modelo é definido no `.env` e será comparado ao `claude-opus-5-5` na Fase 5. Recusas e respostas cortadas pelo limite de tokens terão mensagens claras, sem troca automática de modelo.
+
+## Limitações atuais
+
+- **PDFs escaneados:** não há OCR, então o texto em imagens não é lido.
+- **Fórmulas, tabelas, diagramas e colunas:** podem perder conteúdo ou sair fora de ordem.
+- **Palavras com hífen:** se um termo como "guarda-chuva" for dividido no hífen, no fim da linha, pode virar "guardachuva". O PDF nem sempre indica se o hífen fazia parte da palavra.
+- **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
 
 ## Privacidade e segurança
 
@@ -202,7 +228,7 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 
 - [x] 1. Estrutura, Docker, API e conexão com o banco
 - [x] 2. Tabelas e migrações
-- [ ] 3. Extração de texto e divisão em chunks
+- [x] 3. Extração de texto e divisão em chunks
 - [ ] 4. Embeddings e envio de PDFs
 - [ ] 5. Busca vetorial
 - [ ] 6. Respostas com citações
