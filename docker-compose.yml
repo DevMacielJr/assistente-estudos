@@ -37,6 +37,8 @@ services:
     volumes:
       - ./backend/app:/app/app
       - ./backend/tests:/app/tests
+      # Migrações criadas no contêiner também aparecem no projeto
+      - ./backend/alembic:/app/alembic
     depends_on:
       db:
         condition: service_healthy

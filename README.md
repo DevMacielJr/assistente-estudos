@@ -2,7 +2,7 @@
 
 Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial está pronta: API, banco e testes. O envio de PDFs e as perguntas ainda não foram implementados. Veja o [roteiro](#roteiro).
+> 🚧 **Em desenvolvimento.** A estrutura inicial e as tabelas do banco estão prontas. O envio de PDFs e as perguntas ainda não foram implementados. Veja o [roteiro](#roteiro).
 
 ## Prints
 
@@ -18,7 +18,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
 | Camada | Tecnologia | Situação |
 |---|---|---|
 | Back-end | Python 3.13 e FastAPI | Estrutura pronta |
-| Banco | PostgreSQL 17 e pgvector | Em execução; tabelas na etapa 2 |
+| Banco | PostgreSQL 17 e pgvector | Tabelas e migrações (Alembic) prontas |
 | Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Etapa 4 |
 | Respostas | API do Claude (`claude-sonnet-5-5`) | Etapa 6 |
 | Front-end | React, Vite e TypeScript | Etapa 7 |
@@ -42,11 +42,17 @@ _Os prints serão incluídos quando a interface estiver pronta._
    docker compose up -d --build
    ```
 
-5. Acesse:
+5. Crie ou atualize as tabelas:
+
+   ```bash
+   docker compose exec backend alembic upgrade head
+   ```
+
+6. Acesse:
    - Verificação da API e do banco: <http://localhost:8001/api/health>
    - Documentação interativa: <http://localhost:8001/docs>
 
-O primeiro acesso pode falhar por alguns segundos, enquanto a API inicia. Se uma porta já estiver em uso, altere `BACKEND_PORT` ou `DB_PORT` no `.env` e execute o passo 4 de novo.
+O primeiro acesso pode falhar por alguns segundos, enquanto a API inicia. Se uma porta já estiver em uso, altere `BACKEND_PORT` ou `DB_PORT` no `.env` e execute o passo 4 de novo. Sempre que baixar uma versão com novas migrações, repita os passos 4 e 5.
 
 ### Comandos úteis
 
@@ -56,7 +62,7 @@ docker compose down              # encerra os contêineres e mantém os dados
 docker compose down -v           # encerra os contêineres e APAGA os dados do banco
 ```
 
-> **Senha do banco:** `POSTGRES_PASSWORD` só define a senha quando o banco é criado. Depois disso, mudar o valor no `.env` não muda a senha do banco e impede a API de se conectar. Altere a senha também no PostgreSQL ou, se puder perder os dados, recrie o banco com `docker compose down -v`.
+> **Senha do banco:** `POSTGRES_PASSWORD` só define a senha quando o banco é criado. Depois disso, mudar o valor no `.env` não muda a senha do banco e impede a API de se conectar. Altere a senha também no PostgreSQL ou, se puder perder os dados, recrie o banco com `docker compose down -v` e repita os passos 4 e 5.
 
 ## Testes e qualidade
 
@@ -69,6 +75,22 @@ docker compose exec backend ruff check .                   # problemas no códig
 docker compose exec backend ruff format --check .          # formatação
 docker compose exec backend mypy app tests                 # tipos
 ```
+
+Os testes de integração criam bancos temporários, com nomes terminados em `_test_main` e `_test_migrations`, e os apagam no final. O teste de `/api/health` é a exceção: ele usa o banco principal, mas só para leitura. Execute apenas um `pytest` por vez, porque os nomes dos bancos temporários são fixos.
+
+### Migrações
+
+```bash
+docker compose exec backend alembic current     # versão atual do banco
+docker compose exec backend alembic history     # lista de migrações
+docker compose exec backend alembic check       # compara os modelos com o banco
+docker compose exec backend alembic revision --autogenerate -m "descricao"   # gera uma migração
+docker compose exec backend alembic downgrade -1   # desfaz a última migração
+```
+
+> **Cuidado:** `downgrade` pode apagar dados. Desfazer a migração `0001`, por exemplo, **apaga as três tabelas e tudo o que há nelas**.
+
+Revise as migrações geradas antes de aplicá-las. O Alembic **não detecta mudanças em `CHECK`** e pode interpretar uma coluna renomeada como uma exclusão seguida de uma criação, o que apagaria os dados. Se a migração usar o tipo `vector`, confira também se ela importa o pgvector.
 
 ### Mudança de dependências
 
@@ -89,16 +111,49 @@ Navegador ──HTTP──> FastAPI (backend) ──SQL──> PostgreSQL + pgve
 
 ```text
 backend/
+├── alembic/       # migrações do banco
 ├── app/
 │   ├── api/       # rotas HTTP e dependências
 │   ├── core/      # configurações
-│   ├── db/        # conexão e sessões
+│   ├── db/        # conexão, sessões e modelos
 │   ├── schemas/   # formatos das respostas da API
 │   └── main.py    # criação da aplicação
 └── tests/
     ├── unit/         # não usam o banco
     └── integration/  # usam o PostgreSQL
 ```
+
+### Modelo do banco
+
+```mermaid
+erDiagram
+    documents ||--o{ pages : "contém"
+    pages ||--o{ chunks : "é dividida em"
+
+    documents {
+        uuid id PK
+        varchar filename
+        varchar sha256 UK
+        int page_count
+        varchar embedding_model
+        timestamptz created_at
+    }
+    pages {
+        bigint id PK
+        uuid document_id FK
+        int page_number
+        text text
+    }
+    chunks {
+        bigint id PK
+        bigint page_id FK
+        int chunk_index
+        text content
+        vector embedding "1024 dimensões"
+    }
+```
+
+O número de uma página não se repete no mesmo documento, e a posição de um chunk não se repete na mesma página. Excluir um documento também exclui suas páginas e seus chunks.
 
 ### Fluxo planejado para a Fase 1
 
@@ -119,6 +174,13 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Sessão como dependência:** cada requisição recebe uma sessão, que pode ser substituída nos testes.
 - **Configurações validadas:** o Pydantic aponta as configurações obrigatórias que faltarem. A URL do banco aceita senhas com caracteres especiais.
 - **Verificação do banco:** `/api/health` faz uma consulta real. Se ela falhar, a rota retorna `503`, e os detalhes ficam só nos logs.
+- **Três tabelas:** o texto completo fica em `pages`, então é possível refazer os chunks sem reenviar o PDF. O número da página fica em um só lugar. O PDF original não é salvo.
+- **Regras no banco:** `UNIQUE`, `CHECK`, `NOT NULL` e chaves estrangeiras protegem os dados mesmo que haja um erro no código. O `sha256` identifica arquivos repetidos, mesmo com nomes diferentes.
+- **UUID e números sequenciais:** `documents` usa UUID porque seu ID deve aparecer na API, e um UUID é difícil de adivinhar. Isso não substitui o controle de acesso. As outras tabelas usam números sequenciais, que ocupam menos espaço.
+- **Dimensão fixa do embedding:** `vector(1024)` faz o banco recusar vetores de outro tamanho. `embedding_model` registra o modelo usado, pois vetores de modelos diferentes podem ter o mesmo tamanho e não ser comparáveis.
+- **Poucos índices:** os índices das constraints `UNIQUE` também atendem às buscas pelas chaves estrangeiras. Ainda não há índice vetorial.
+- **Migrações executadas por comando:** a estrutura do banco só muda quando alguém decide, e não sempre que a API inicia.
+- **Testes isolados:** cada execução usa as migrações reais em bancos temporários. Nos testes dos modelos, cada teste roda em uma transação desfeita no final.
 - **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
 - **Acesso local:** a API e o banco só aceitam conexões deste computador, pois ainda não há login. A API não é executada como root.
 
@@ -139,7 +201,7 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 ### Fase 1: MVP
 
 - [x] 1. Estrutura, Docker, API e conexão com o banco
-- [ ] 2. Tabelas e migrações
+- [x] 2. Tabelas e migrações
 - [ ] 3. Extração de texto e divisão em chunks
 - [ ] 4. Embeddings e envio de PDFs
 - [ ] 5. Busca vetorial

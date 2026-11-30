@@ -4,7 +4,9 @@ version = "0.1.0"
 description = "API do assistente de estudos com IA"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "alembic>=1.20,<2",
     "fastapi>=0.165,<0.166",
+    "pgvector>=0.5.1,<0.6",
     "psycopg[binary]>=3.3,<4",
     "pydantic-settings>=2.16,<3",
     "sqlalchemy>=2.1,<2.2",
@@ -36,6 +38,10 @@ target-version = "py313"
 [tool.ruff.lint]
 # Erros, imports, nomes, sintaxe moderna, bugs comuns e simplificações
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+# Sem isto, o Ruff confundiria a biblioteca alembic com a pasta alembic/
+known-third-party = ["alembic"]
 
 [tool.mypy]
 strict = true
