@@ -2,7 +2,7 @@
 
 Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto e o envio de PDFs com embeddings estão prontos. As perguntas ainda não foram implementadas. Veja o [roteiro](#roteiro).
+> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs com embeddings e a busca vetorial estão prontos. Por enquanto, a busca só pode ser usada pelo terminal, e as respostas do Claude ainda não foram implementadas. Veja o [roteiro](#roteiro).
 
 ## Prints
 
@@ -18,9 +18,9 @@ _Os prints serão incluídos quando a interface estiver pronta._
 | Camada | Tecnologia | Situação |
 |---|---|---|
 | Back-end | Python 3.13 e FastAPI | Estrutura pronta |
-| Banco | PostgreSQL 17 e pgvector | Tabelas e migrações (Alembic) prontas |
+| Banco | PostgreSQL 17 e pgvector | Tabelas, migrações (Alembic) e busca vetorial prontas |
 | Leitura de PDF | pypdfium2 | Extração e divisão em chunks prontas |
-| Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Geração no envio dos PDFs pronta |
+| Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Geração no envio dos PDFs e na busca pronta |
 | Respostas | API do Claude (`claude-sonnet-5-5`) | Etapa 6 |
 | Front-end | React, Vite e TypeScript | Etapa 7 |
 | Ambiente e qualidade | Docker Compose, uv, pytest, Ruff e mypy | Configurados para o back-end |
@@ -36,7 +36,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
    cp .env.example .env
    ```
 
-3. No `.env`, troque o valor de `POSTGRES_PASSWORD` e preencha `VOYAGE_API_KEY`. Sem essa chave, a API funciona, mas não aceita o envio de PDFs. Se a chave foi criada na plataforma do Voyage, e não no MongoDB Atlas, use `VOYAGE_BASE_URL=https://api.voyageai.com/v1`. A chave da Anthropic ainda não é necessária.
+3. No `.env`, troque o valor de `POSTGRES_PASSWORD` e preencha `VOYAGE_API_KEY`. Sem essa chave, a API funciona, mas o envio de PDFs e a busca não. Se a chave foi criada na plataforma do Voyage, e não no MongoDB Atlas, use `VOYAGE_BASE_URL=https://api.voyageai.com/v1`. A chave da Anthropic ainda não é necessária.
 4. Inicie o projeto:
 
    ```bash
@@ -89,6 +89,16 @@ A resposta é enviada quando o processamento termina:
 | `422` | O PDF está corrompido, tem senha, não tem texto ou tem mais de 300 páginas. Também ocorre se nenhum arquivo for enviado. |
 | `502` | O Voyage recusou os dados ou enviou uma resposta inválida |
 | `503` | A chave ou o endereço do Voyage está incorreto, ou o serviço está indisponível ou no limite de uso |
+
+### Testar a busca
+
+Este comando mostra os chunks mais parecidos com uma pergunta, sem gerar uma resposta. **A pergunta é enviada à Voyage AI.** O banco só é usado para leitura.
+
+```bash
+docker compose exec backend python -m app.cli.search "O que é um autômato finito determinístico?"
+```
+
+Use `--limit 3` para mudar o número de resultados, que é 8 por padrão. A similaridade serve para comparar resultados da mesma busca. Ela **não** indica a chance de a resposta estar certa. A busca sempre retorna os chunks mais próximos, mesmo que nenhum responda à pergunta.
 
 ### Comandos úteis
 
@@ -167,9 +177,9 @@ backend/
 │   ├── clients/   # serviços externos (Voyage)
 │   ├── core/      # configurações e erros
 │   ├── db/        # conexão, sessões e modelos
-│   ├── repositories/  # consultas ao banco
+│   ├── repositories/  # consultas ao banco, inclusive a busca vetorial
 │   ├── schemas/   # formatos das respostas da API
-│   ├── services/  # extração, chunks e processamento dos PDFs
+│   ├── services/  # processamento dos PDFs e busca
 │   └── main.py    # criação da aplicação
 └── tests/
     ├── unit/         # não usam o banco
@@ -240,9 +250,13 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Chunks de até 1.500 caracteres, com até 200 de sobreposição:** são valores iniciais, que serão avaliados na Fase 5. Chunks grandes misturam assuntos, e pequenos perdem contexto. A sobreposição ajuda quando uma ideia fica dividida entre dois chunks.
 - **Cortes em pontos naturais:** a ordem de preferência é fim de parágrafo, frase, linha e palavra. Como a extração pode perder as linhas em branco entre parágrafos, o corte por frase é importante. O corte só acontece na segunda metade do limite, para evitar chunks muito pequenos. Só o último trecho da página pode ser menor.
 - **Um chunk, uma página:** um chunk não passa de uma página para outra, então cada citação tem uma página exata. Em troca, uma explicação que continua na página seguinte fica dividida.
-- **Embeddings com `voyage-4`:** o modelo é multilíngue e dispensa rodar outro modelo no servidor, o que simplifica o deploy. Em troca, o texto é enviado a um serviço externo. Os chunks usam `input_type="document"`, e as perguntas usarão `"query"`, porque o modelo prepara cada tipo de texto de um jeito.
+- **Embeddings com `voyage-4`:** o modelo é multilíngue e dispensa rodar outro modelo no servidor, o que simplifica o deploy. Em troca, o texto é enviado a um serviço externo. Os chunks usam `input_type="document"`, e as perguntas usam `"query"`, porque o modelo prepara cada tipo de texto de um jeito.
 - **Chamada direta à API do Voyage:** o projeto usa só um endpoint. O pacote oficial instalaria outras dependências, como NumPy, Pillow, tokenizers e parte do LangChain.
 - **Cliente de embeddings substituível:** o processamento depende de uma interface (`Protocol`), não do Voyage. Os testes usam um cliente falso.
+- **Busca exata por cosseno:** o operador `<=>` do pgvector compara a pergunta com todos os chunks, sem as perdas de um índice aproximado. Com 53 chunks, uma medição da consulta no banco levou cerca de 1 ms. Um índice HNSW só será adotado se as medições com mais dados justificarem.
+- **Só vetores comparáveis:** a busca considera apenas os documentos processados com o modelo de embeddings atual.
+- **8 resultados, sem nota mínima:** a similaridade varia conforme a pergunta, então é preciso testar mais perguntas antes de definir um corte. Os dois pontos serão avaliados na Fase 5. Em caso de empate, o `id` do chunk define a ordem.
+- **Busca sem rota própria:** a busca é um service, que será usado por `POST /api/questions` na etapa 6. Até lá, pode ser testada pelo terminal. O embedding da pergunta é gerado antes da consulta, para não manter uma conexão com o banco em uso durante a chamada ao Voyage.
 - **Lotes, novas tentativas e conferência:** são enviados até 128 textos por vez. Limites de uso, erros temporários do servidor e falhas de conexão geram até três novas tentativas. Já uma chave ou requisição recusada não é reenviada. A ordem, a quantidade e as dimensões dos vetores são conferidas, porque um vetor ligado ao chunk errado prejudicaria a busca e as citações.
 - **Documento salvo por inteiro:** os embeddings são gerados antes da gravação. O documento, as páginas e os chunks são salvos em uma única transação curta, que não fica aberta durante a chamada ao Voyage.
 - **Arquivos repetidos:** a API verifica o `sha256` antes de gerar os embeddings, para não gastar tokens. Se dois envios iguais ocorrerem ao mesmo tempo, o `UNIQUE` do banco impede a duplicação, mas os dois podem gastar tokens.
@@ -253,7 +267,6 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 
 ### Planejadas para a Fase 1
 
-- **Busca exata por cosseno:** deve atender a alguns milhares de chunks sem as perdas de um índice aproximado. O HNSW só será adotado se as medições justificarem.
 - **`claude-sonnet-5-5` como modelo padrão:** o modelo é definido no `.env` e será comparado ao `claude-opus-5-5` na Fase 5. Recusas e respostas cortadas pelo limite de tokens terão mensagens claras, sem troca automática de modelo.
 
 ## Limitações atuais
@@ -261,16 +274,19 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **PDFs escaneados:** não há OCR, então o texto em imagens não é lido.
 - **Fórmulas, tabelas, diagramas e colunas:** podem perder conteúdo ou sair fora de ordem.
 - **Palavras com hífen:** se um termo como "guarda-chuva" for dividido no hífen, no fim da linha, pode virar "guardachuva". O PDF nem sempre indica se o hífen fazia parte da palavra.
-- **Chunks curtos ou repetidos:** são comuns em slides. Em um teste com 53 slides, cada página virou um chunk, e a mediana foi de 112 caracteres. Nove chunks tinham menos de 50 caracteres e pouco ou nenhum conteúdo, como "Bibliografia" e "Exemplo:". Cinco slides seguidos tinham quase o mesmo texto e podem ocupar várias posições na busca. O tamanho sozinho não basta para filtrar, porque um chunk curto também pode trazer uma definição ou fórmula. Por enquanto, todos os chunks são mantidos. Na Fase 5, serão avaliados três ajustes: filtrar os curtos na busca, reduzir resultados repetidos e incluir chunks vizinhos. Nenhum deles exige gerar os embeddings de novo nem juntar páginas em um mesmo chunk.
+- **Chunks curtos ou repetidos:** são comuns em slides. Em um teste com 53 slides, cada página virou um chunk, e a mediana foi de 112 caracteres. Nove chunks tinham menos de 50 caracteres e pouco ou nenhum conteúdo, como "Bibliografia" e "Exemplo:". Cinco slides seguidos tinham quase o mesmo texto ("Exemplo:"). Em três buscas reais sobre autômatos, eles ocuparam 5, 4 e 5 das 8 posições, o que deixa menos espaço para trechos úteis. O tamanho sozinho não basta para filtrar, porque um chunk curto também pode trazer uma definição ou fórmula. Por enquanto, todos os chunks são mantidos. Na Fase 5, serão avaliados três ajustes: filtrar os curtos na busca, reduzir resultados repetidos e incluir chunks vizinhos. Nenhum deles exige gerar os embeddings de novo nem juntar páginas em um mesmo chunk.
 - **Limite de 20 MB:** ele é conferido depois que o servidor recebe o arquivo, que pode ocupar espaço temporário em disco durante o envio. Antes do deploy, será preciso limitar também o tamanho da requisição.
-- **Troca do modelo de embeddings:** mudar `EMBEDDING_MODEL` não atualiza os documentos já salvos. Ainda não há um comando para gerar os embeddings de novo, e reenviar o mesmo PDF retorna `409`.
+- **Limite de uso do Voyage:** em um teste com buscas seguidas, a quarta recebeu `429`, mesmo após as novas tentativas. O limite depende da conta. Nesse caso, espere pelo menos um minuto e tente de novo. Com as esperas e o tempo limite de 60 s por tentativa, uma busca pode demorar a falhar. Isso será revisto na Fase 5.
+- **Troca do modelo de embeddings:** mudar `EMBEDDING_MODEL` não atualiza os documentos já salvos, que deixam de aparecer na busca. Ainda não há um comando para gerar os embeddings de novo, e reenviar o mesmo PDF retorna `409`.
 - **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
 
 ## Privacidade e segurança
 
 - O `.env` contém segredos e é ignorado pelo Git. As chaves de API ficarão só no back-end.
 - **No envio de um PDF**, o texto extraído é enviado à Voyage AI. O arquivo original não é enviado.
-- **Quando as perguntas estiverem prontas**, elas serão enviadas à Voyage AI. As perguntas e os trechos encontrados serão enviados à Anthropic. Não use materiais confidenciais ou que você não possa compartilhar com esses serviços.
+- **Em uma busca**, a pergunta é enviada à Voyage AI.
+- **Quando as respostas estiverem prontas**, a pergunta e os trechos encontrados também serão enviados à Anthropic.
+- Não use materiais confidenciais ou que você não possa compartilhar com esses serviços.
 
 ## Roteiro
 
@@ -280,7 +296,7 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - [x] 2. Tabelas e migrações
 - [x] 3. Extração de texto e divisão em chunks
 - [x] 4. Embeddings e envio de PDFs
-- [ ] 5. Busca vetorial
+- [x] 5. Busca vetorial
 - [ ] 6. Respostas com citações
 - [ ] 7. Interface web
 - [ ] 8. Revisão, prints e documentação
