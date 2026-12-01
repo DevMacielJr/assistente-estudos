@@ -19,6 +19,12 @@ _pdfium_lock = Lock()
 _LINE_BREAK_HYPHENS = re.compile("[\x02￾]\n?")
 # Caracteres de controle, exceto \t e \n. O Postgres não aceita \x00 em textos.
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# Marcadores de lista de fontes como a Wingdings viram códigos sem significado,
+# na área de uso privado do Unicode (U+E000 a U+F8FF). Fora do início da linha,
+# esses códigos podem ser símbolos de fórmulas.
+_PRIVATE_USE_BULLETS = re.compile(
+    rf"^([^\S\n]*)[{chr(0xE000)}-{chr(0xF8FF)}](?=[^\S\n])", re.MULTILINE
+)
 _TRAILING_SPACES = re.compile(r"[^\S\n]+$", re.MULTILINE)
 _EXTRA_BLANK_LINES = re.compile(r"\n{3,}")
 # Letras unidas em um só caractere atrapalham a busca ("deﬁnição")
@@ -101,6 +107,7 @@ def clean_text(raw_text: str) -> str:
     # NFC junta letra e acento em um só caractere. NFKC não serve, porque
     # mudaria o sentido de fórmulas: "x²" viraria "x2".
     text = unicodedata.normalize("NFC", text.translate(_LIGATURES))
+    text = _PRIVATE_USE_BULLETS.sub(r"\g<1>•", text)
     text = _TRAILING_SPACES.sub("", text)
     text = _EXTRA_BLANK_LINES.sub("\n\n", text)
     return text.strip()

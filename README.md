@@ -196,7 +196,7 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Migrações executadas por comando:** a estrutura do banco só muda quando alguém decide, e não sempre que a API inicia.
 - **Testes isolados:** cada execução usa as migrações reais em bancos temporários. Nos testes dos modelos, cada teste roda em uma transação desfeita no final.
 - **`pypdfium2` para ler PDFs:** extrai o texto por página e tem licença permissiva. O PDFium não é seguro com threads, então um `Lock` permite só uma leitura por vez em cada processo.
-- **Limpeza sem mudar o sentido:** o código une palavras hifenizadas no fim da linha, separa letras ligadas (`ﬁ` vira `fi`) e remove caracteres que o PostgreSQL não aceita. Usa a normalização NFC porque a NFKC transformaria `x²` em `x2`.
+- **Limpeza sem mudar o sentido:** o código une palavras hifenizadas no fim da linha, separa letras ligadas (`ﬁ` vira `fi`), troca marcadores ilegíveis no início das linhas por `•` e remove caracteres que o PostgreSQL não aceita. Usa a normalização NFC porque a NFKC transformaria `x²` em `x2`.
 - **Páginas sem texto:** elas são mantidas para preservar a numeração. Um PDF sem nenhum texto é recusado.
 - **Chunks de até 1.500 caracteres, com até 200 de sobreposição:** são valores iniciais, que serão avaliados na Fase 5. Chunks grandes misturam assuntos, e pequenos perdem contexto. A sobreposição ajuda quando uma ideia fica dividida entre dois chunks.
 - **Cortes em pontos naturais:** a ordem de preferência é fim de parágrafo, frase, linha e palavra. Como a extração pode perder as linhas em branco entre parágrafos, o corte por frase é importante. O corte só acontece na segunda metade do limite, para evitar chunks muito pequenos. Só o último trecho da página pode ser menor.
@@ -215,6 +215,7 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **PDFs escaneados:** não há OCR, então o texto em imagens não é lido.
 - **Fórmulas, tabelas, diagramas e colunas:** podem perder conteúdo ou sair fora de ordem.
 - **Palavras com hífen:** se um termo como "guarda-chuva" for dividido no hífen, no fim da linha, pode virar "guardachuva". O PDF nem sempre indica se o hífen fazia parte da palavra.
+- **Chunks curtos ou repetidos:** são comuns em slides. Em um teste com 53 slides, cada página virou um chunk, e a mediana foi de 112 caracteres. Nove chunks tinham menos de 50 caracteres e pouco ou nenhum conteúdo, como "Bibliografia" e "Exemplo:". Cinco slides seguidos tinham quase o mesmo texto e podem ocupar várias posições na busca. O tamanho sozinho não basta para filtrar, porque um chunk curto também pode trazer uma definição ou fórmula. Por enquanto, todos os chunks são mantidos. Na Fase 5, serão avaliados três ajustes: filtrar os curtos na busca, reduzir resultados repetidos e incluir chunks vizinhos. Nenhum deles exige gerar os embeddings de novo nem juntar páginas em um mesmo chunk.
 - **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
 
 ## Privacidade e segurança
@@ -240,4 +241,4 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - [ ] **Fase 2:** disciplinas e lista de documentos
 - [ ] **Fase 3:** cadastro, login e materiais separados por usuário
 - [ ] **Fase 4:** flashcards e simulados
-- [ ] **Fase 5:** avaliação das respostas, tratamento de erros e deploy
+- [ ] **Fase 5:** avaliação das respostas e dos chunks curtos, tratamento de erros e deploy

@@ -11,6 +11,21 @@ from app.services import pdf_extractor
 from app.services.pdf_extractor import ExtractedPage, clean_text, extract_pages
 from tests.pdf_factory import make_pdf
 
+# Código que um PDF real de slides usou como marcador de lista
+PRIVATE_USE_CHARACTER = chr(0xF06D)
+
+
+def test_replaces_private_use_bullets_and_keeps_indentation() -> None:
+    raw_text = f"{PRIVATE_USE_CHARACTER} Item\n  {PRIVATE_USE_CHARACTER} Subitem"
+
+    assert clean_text(raw_text) == "• Item\n  • Subitem"
+
+
+def test_keeps_private_use_characters_that_may_belong_to_formulas() -> None:
+    text = f"a = {PRIVATE_USE_CHARACTER} x\n{PRIVATE_USE_CHARACTER}x"
+
+    assert clean_text(text) == text
+
 
 def test_extracts_text_by_page_and_keeps_empty_pages() -> None:
     pages = extract_pages(make_pdf("Árvores e rotação", "", "Função x²"))
