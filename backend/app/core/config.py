@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5433
 
+    # A chave pode ficar vazia: só o envio de PDFs precisa dela
+    voyage_api_key: SecretStr = SecretStr("")
+    # Chaves criadas no Atlas usam este endereço. As criadas na plataforma do
+    # Voyage usam https://api.voyageai.com/v1.
+    voyage_base_url: str = "https://ai.mongodb.com/v1"
+    embedding_model: str = "voyage-4"
+
     @property
     def database_url(self) -> URL:
         """Monta a URL sem quebrar com senhas que tenham ``@`` ou ``/``."""

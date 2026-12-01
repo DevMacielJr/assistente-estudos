@@ -8,7 +8,12 @@ from threading import Lock
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
-from app.core.errors import InvalidPdfError, PasswordProtectedPdfError, PdfWithoutTextError
+from app.core.errors import (
+    InvalidPdfError,
+    PasswordProtectedPdfError,
+    PdfWithoutTextError,
+    TooManyPagesError,
+)
 
 # O PDFium não pode ser usado por duas threads ao mesmo tempo, e o FastAPI
 # executa rotas síncronas em threads. O lock só vale dentro de um processo, o
@@ -39,7 +44,7 @@ class ExtractedPage:
     text: str
 
 
-def extract_pages(data: bytes) -> list[ExtractedPage]:
+def extract_pages(data: bytes, *, max_pages: int | None = None) -> list[ExtractedPage]:
     """Extrai todas as páginas, inclusive as que não têm texto.
 
     Manter as páginas vazias preserva a numeração usada nas citações.
@@ -47,10 +52,11 @@ def extract_pages(data: bytes) -> list[ExtractedPage]:
     Raises:
         InvalidPdfError: o arquivo, ou uma de suas páginas, não pôde ser lido.
         PasswordProtectedPdfError: o arquivo exige senha.
+        TooManyPagesError: o arquivo tem mais de ``max_pages`` páginas.
         PdfWithoutTextError: nenhuma página tem texto.
     """
     with _pdfium_lock:
-        raw_texts = _read_raw_texts(data)
+        raw_texts = _read_raw_texts(data, max_pages)
 
     pages = [
         ExtractedPage(number=number, text=clean_text(raw_text))
@@ -61,7 +67,7 @@ def extract_pages(data: bytes) -> list[ExtractedPage]:
     return pages
 
 
-def _read_raw_texts(data: bytes) -> list[str]:
+def _read_raw_texts(data: bytes, max_pages: int | None) -> list[str]:
     """Lê o texto de cada página. Só deve ser chamada com o lock ativo."""
     try:
         document = pdfium.PdfDocument(data)
@@ -73,7 +79,11 @@ def _read_raw_texts(data: bytes) -> list[str]:
     # A memória do PDFium é liberada aqui, sem esperar o coletor de lixo, que
     # poderia agir em outra thread e sem o lock
     try:
-        return [_read_page(document, index) for index in range(len(document))]
+        page_count = len(document)
+        # Confere o limite antes de gastar tempo lendo as páginas
+        if max_pages is not None and page_count > max_pages:
+            raise TooManyPagesError(page_count, max_pages)
+        return [_read_page(document, index) for index in range(page_count)]
     except pdfium.PdfiumError as error:
         # Ignorar só a página com erro deixaria o material incompleto sem aviso
         raise InvalidPdfError from error

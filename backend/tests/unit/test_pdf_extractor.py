@@ -6,7 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from app.core.errors import InvalidPdfError, PasswordProtectedPdfError, PdfWithoutTextError
+from app.core.errors import (
+    InvalidPdfError,
+    PasswordProtectedPdfError,
+    PdfWithoutTextError,
+    TooManyPagesError,
+)
 from app.services import pdf_extractor
 from app.services.pdf_extractor import ExtractedPage, clean_text, extract_pages
 from tests.pdf_factory import make_pdf
@@ -59,12 +64,20 @@ def test_rejects_pdf_without_text() -> None:
         extract_pages(make_pdf("", ""))
 
 
+def test_page_limit_accepts_exact_count_and_rejects_more() -> None:
+    data = make_pdf("Um", "Dois")
+
+    assert len(extract_pages(data, max_pages=2)) == 2
+    with pytest.raises(TooManyPagesError, match="tem 2 páginas, e o limite é 1"):
+        extract_pages(data, max_pages=1)
+
+
 def test_only_one_thread_uses_pdfium_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
     active = 0
     max_active = 0
     counter_lock = threading.Lock()
 
-    def fake_read(data: bytes) -> list[str]:
+    def fake_read(data: bytes, max_pages: int | None) -> list[str]:
         nonlocal active, max_active
         with counter_lock:
             active += 1
