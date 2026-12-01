@@ -22,3 +22,11 @@ class EmbeddingClient(Protocol):
             EmbeddingError: os embeddings não puderam ser gerados.
         """
         ...
+
+    def embed_query(self, text: str) -> list[float]:
+        """Retorna o vetor de uma pergunta, que pode ser comparado aos dos textos.
+
+        Raises:
+            EmbeddingError: o embedding não pôde ser gerado.
+        """
+        ...

@@ -58,6 +58,23 @@ class PdfWithoutTextError(PdfError):
         )
 
 
+# --- Pergunta ---
+
+
+class QuestionError(AppError):
+    """Base dos erros de validação da pergunta."""
+
+
+class EmptyQuestionError(QuestionError):
+    def __init__(self) -> None:
+        super().__init__("Escreva uma pergunta.")
+
+
+class QuestionTooLongError(QuestionError):
+    def __init__(self, max_chars: int) -> None:
+        super().__init__(f"A pergunta passa do limite de {max_chars} caracteres.")
+
+
 # --- Serviço de embeddings ---
 
 

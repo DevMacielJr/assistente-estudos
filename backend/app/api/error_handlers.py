@@ -11,6 +11,7 @@ from app.core.errors import (
     EmbeddingUnavailableError,
     FileTooLargeError,
     PdfError,
+    QuestionError,
     UnsupportedFileTypeError,
 )
 
@@ -20,6 +21,7 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     FileTooLargeError: status.HTTP_413_CONTENT_TOO_LARGE,
     UnsupportedFileTypeError: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     PdfError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    QuestionError: status.HTTP_422_UNPROCESSABLE_CONTENT,
     EmbeddingResponseError: status.HTTP_502_BAD_GATEWAY,
     EmbeddingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
     EmbeddingUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,

@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from itertools import batched
+from typing import Literal
 
 import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
@@ -62,16 +63,21 @@ class VoyageEmbeddingClient:
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         embeddings: list[list[float]] = []
         for batch in batched(texts, BATCH_SIZE, strict=False):
-            embeddings.extend(self._embed_batch(batch))
+            embeddings.extend(self._embed_batch(batch, input_type="document"))
         return embeddings
 
-    def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed_batch([text], input_type="query")[0]
+
+    def _embed_batch(
+        self, texts: Sequence[str], *, input_type: Literal["document", "query"]
+    ) -> list[list[float]]:
         response = self._post_with_retries(
             {
                 "input": list(texts),
                 "model": self._model,
                 # O modelo prepara documentos e perguntas de formas diferentes
-                "input_type": "document",
+                "input_type": input_type,
                 "output_dimension": self._dimensions,
                 # Textos longos demais geram erro em vez de serem cortados
                 "truncation": False,
@@ -95,7 +101,7 @@ class VoyageEmbeddingClient:
                     logger.error("Voyage recusou o acesso: HTTP %s", response.status_code)
                     raise EmbeddingNotConfiguredError
                 if response.status_code not in RETRYABLE_STATUS_CODES:
-                    # O corpo fica fora do log, pois pode repetir trechos do PDF
+                    # O corpo fica fora do log, pois pode repetir o texto enviado
                     logger.error("Voyage recusou a requisição: HTTP %s", response.status_code)
                     raise EmbeddingResponseError
                 failure = f"HTTP {response.status_code}"

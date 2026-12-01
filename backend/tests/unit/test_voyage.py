@@ -42,20 +42,26 @@ def embed_by_length(request: httpx2.Request) -> httpx2.Response:
     return httpx2.Response(200, json={"data": data[::-1]})
 
 
-def test_sends_expected_request() -> None:
+@pytest.mark.parametrize("input_type", ["document", "query"])
+def test_sends_expected_request(input_type: str) -> None:
     requests: list[httpx2.Request] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         requests.append(request)
         return embed_by_length(request)
 
-    make_client(handler).embed_documents(["texto"])
+    client = make_client(handler)
+    if input_type == "query":
+        assert client.embed_query("texto") == [5, 0.5]
+    else:
+        assert client.embed_documents(["texto"]) == [[5, 0.5]]
 
+    assert len(requests) == 1
     assert str(requests[0].url) == "https://voyage.test/v1/embeddings"
     assert json.loads(requests[0].content) == {
         "input": ["texto"],
         "model": "voyage-4",
-        "input_type": "document",
+        "input_type": input_type,
         "output_dimension": DIMENSIONS,
         "truncation": False,
     }

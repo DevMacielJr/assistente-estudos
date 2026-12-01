@@ -47,6 +47,9 @@ class FakeEmbeddingClient:
             [float(position)] + [0.5] * (EMBEDDING_DIMENSIONS - 1) for position in range(len(texts))
         ]
 
+    def embed_query(self, text: str) -> list[float]:
+        raise AssertionError("o envio de PDFs não deveria gerar o embedding de uma pergunta")
+
 
 @pytest.fixture
 def embedding_client(db_session: Session) -> FakeEmbeddingClient:

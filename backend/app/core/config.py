@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     postgres_host: str = "localhost"
     postgres_port: int = 5433
 
-    # A chave pode ficar vazia: só o envio de PDFs precisa dela
+    # A chave pode ficar vazia: só o envio de PDFs e a busca precisam dela
     voyage_api_key: SecretStr = SecretStr("")
     # Chaves criadas no Atlas usam este endereço. As criadas na plataforma do
     # Voyage usam https://api.voyageai.com/v1.
