@@ -2,7 +2,7 @@
 
 Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs, a busca vetorial e as respostas com citações estão prontos na API. A interface web ainda não foi implementada. Veja o [roteiro](#roteiro).
+> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs, a busca vetorial e as respostas com citações estão prontos na API. As respostas usam um modelo local no Ollama. A interface web ainda não foi implementada. Veja o [roteiro](#roteiro).
 
 ## Prints
 
@@ -21,7 +21,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
 | Banco | PostgreSQL 17 e pgvector | Tabelas, migrações (Alembic) e busca vetorial prontas |
 | Leitura de PDF | pypdfium2 | Extração e divisão em chunks prontas |
 | Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Geração no envio dos PDFs e na busca pronta |
-| Respostas | API do Claude (`claude-sonnet-5-5`, SDK `anthropic`) | Respostas com citações prontas |
+| Respostas | Modelo local no Ollama (`qwen3.5:9b`). Também aceita a API do Claude. | Respostas com citações prontas |
 | Front-end | React, Vite e TypeScript | Etapa 7 |
 | Ambiente e qualidade | Docker Compose, uv, pytest, Ruff e mypy | Configurados para o back-end |
 
@@ -36,7 +36,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
    cp .env.example .env
    ```
 
-3. No `.env`, troque o valor de `POSTGRES_PASSWORD` e preencha `VOYAGE_API_KEY`. Sem essa chave, a API funciona, mas o envio de PDFs e a busca não. Se a chave foi criada na plataforma do Voyage, e não no MongoDB Atlas, use `VOYAGE_BASE_URL=https://api.voyageai.com/v1`. Para fazer perguntas, preencha também `ANTHROPIC_API_KEY`, com uma chave do Console da Anthropic de uma conta com créditos.
+3. No `.env`, troque o valor de `POSTGRES_PASSWORD` e preencha `VOYAGE_API_KEY`. Sem essa chave, a API funciona, mas o envio de PDFs e a busca não. Se a chave foi criada na plataforma do Voyage, e não no MongoDB Atlas, use `VOYAGE_BASE_URL=https://api.voyageai.com/v1`. Para fazer perguntas, prepare o Ollama, como explicado em [Preparar o Ollama](#preparar-o-ollama).
 4. Inicie o projeto:
 
    ```bash
@@ -90,9 +90,40 @@ A resposta é enviada quando o processamento termina:
 | `502` | O Voyage recusou os dados ou enviou uma resposta inválida |
 | `503` | A chave ou o endereço do Voyage está incorreto, ou o serviço está indisponível ou no limite de uso |
 
+### Preparar o Ollama
+
+As respostas são geradas por um modelo que roda no seu computador, no [Ollama](https://ollama.com). O backend continua no Docker e acessa o Ollama pela rede.
+
+1. Instale o Ollama e abra-o. No Windows, ele fica na bandeja do sistema.
+2. Baixe o modelo, que ocupa cerca de 6,6 GB:
+
+   ```powershell
+   ollama pull qwen3.5:9b
+   ```
+
+3. Confira se o Ollama está respondendo. O comando deve mostrar a versão:
+
+   ```powershell
+   curl.exe http://localhost:11434/api/version
+   ```
+
+4. Faça uma pergunta, como explicado em [Fazer uma pergunta](#fazer-uma-pergunta). Em outro terminal, execute `ollama ps`. A coluna `PROCESSOR` deve mostrar `100% GPU`. Se aparecer uma divisão entre CPU e GPU, o modelo não coube na placa de vídeo e as respostas ficam mais lentas. Feche programas que usam a GPU, como jogos, ou escolha um modelo menor.
+
+**Conexão entre o Docker e o Ollama:** dentro do contêiner, `localhost` é o próprio contêiner, não o Windows. Por isso, o backend usa `OLLAMA_BASE_URL=http://host.docker.internal:11434`. O Docker Desktop cria esse nome, que aponta para o Windows. Em um teste, o contêiner acessou um servidor do Windows que só aceitava conexões de `127.0.0.1`, como o Ollama faz por padrão. Então não é preciso mudar `OLLAMA_HOST`. No Linux, o `docker-compose.yml` cria o mesmo nome com `host-gateway`, mas pode ser necessário iniciar o Ollama com `OLLAMA_HOST=0.0.0.0`. Esse caso não foi testado.
+
+**Outro modelo:** altere `OLLAMA_MODEL` no `.env`, baixe o modelo com `ollama pull` e execute `docker compose up -d`. Algumas opções:
+
+| Modelo | Download | Quando usar |
+|---|---|---|
+| `qwen3.5:9b` | 6,6 GB | Padrão: melhor qualidade que cabe em 8 GB de memória de vídeo |
+| `qwen3:8b` | 5,2 GB | Deixa mais memória livre na placa de vídeo. É da geração anterior |
+| `qwen3.5:4b` | 3,3 GB | Placas com menos memória. Modelos menores costumam seguir pior o formato das citações |
+
+**Usar o Claude:** use `LLM_PROVIDER=anthropic` e preencha `ANTHROPIC_API_KEY` no `.env`, com uma chave de uma conta com créditos. Os services não mudam: só o cliente criado em `clients/factory.py`.
+
 ### Fazer uma pergunta
 
-> **Atenção:** a pergunta é enviada à Voyage AI. A pergunta e os trechos encontrados são enviados à Anthropic.
+> **Atenção:** a pergunta é enviada à Voyage AI para gerar o embedding. Com o Ollama, a pergunta e os trechos não saem do seu computador. Com `LLM_PROVIDER=anthropic`, eles são enviados à Anthropic.
 
 Abra <http://localhost:8001/docs>, clique em `POST /api/questions` e em **Try it out**, escreva a pergunta e clique em **Execute**. No PowerShell, use um comando que envie o texto em UTF-8, para que os acentos cheguem corretamente:
 
@@ -105,6 +136,7 @@ A resposta vem dividida em partes. Cada parte indica as fontes que a sustentam:
 
 ```json
 {
+  "found_in_material": true,
   "segments": [
     {"text": "Um AFD é uma máquina de estados finitos sem saída", "source_ids": [1]},
     {"text": ", com alguns estados marcados.", "source_ids": [1]}
@@ -120,7 +152,9 @@ A resposta vem dividida em partes. Cada parte indica as fontes que a sustentam:
 }
 ```
 
-Uma parte com `source_ids` vazio não tem fonte no material. A interface vai destacá-la.
+Uma parte com `source_ids` vazio não tem fonte no material. A interface vai destacá-la. `found_in_material` é `false` quando o modelo diz que o material não responde ou quando a resposta não cita nenhum trecho válido. No primeiro caso, a resposta é sempre: "O material enviado não traz informações para responder a esta pergunta."
+
+A primeira pergunta pode demorar mais, porque o Ollama precisa carregar o modelo. Ele fica na memória por 5 minutos após o último uso.
 
 | Status | Motivo |
 |---|---|
@@ -128,7 +162,7 @@ Uma parte com `source_ids` vazio não tem fonte no material. A interface vai des
 | `409` | Nenhum PDF foi enviado |
 | `422` | A pergunta está vazia, passa de 1.000 caracteres ou não foi respondida pelo modelo |
 | `502` | A resposta ficou longa demais ou veio em formato inesperado |
-| `503` | Uma chave, o modelo ou os créditos estão incorretos, ou um serviço está indisponível ou no limite de uso |
+| `503` | O Ollama está fechado, o modelo não foi baixado ou demorou demais. Também ocorre se o Voyage ou o Claude estiver indisponível ou mal configurado. A mensagem indica o que verificar |
 
 ### Testar a busca
 
@@ -205,7 +239,8 @@ docker compose up -d --build
 ```text
 Navegador ──HTTP──> FastAPI (backend) ──SQL──> PostgreSQL + pgvector (db)
                            ├──HTTPS──> Voyage AI (embeddings)
-                           └──HTTPS──> Anthropic (respostas)
+                           └──HTTP───> Ollama no Windows (respostas)
+                                       ou Anthropic, com LLM_PROVIDER=anthropic
 ```
 
 ```text
@@ -214,7 +249,7 @@ backend/
 ├── app/
 │   ├── api/       # rotas HTTP e dependências
 │   ├── cli/       # comandos para o terminal
-│   ├── clients/   # serviços externos (Voyage e Anthropic)
+│   ├── clients/   # serviços externos (Voyage, Ollama e Anthropic)
 │   ├── core/      # configurações e erros
 │   ├── db/        # conexão, sessões e modelos
 │   ├── repositories/  # consultas ao banco, inclusive a busca vetorial
@@ -264,12 +299,16 @@ A aplicação usará RAG (*Retrieval-Augmented Generation*): primeiro busca os t
 
 ```text
 Envio:    PDF → texto por página → chunks → embeddings → PostgreSQL
-Pergunta: pergunta → embedding → busca vetorial → Claude → resposta com fontes
+Pergunta: pergunta → embedding → busca vetorial → modelo (Ollama ou Claude) → resposta com fontes
 ```
 
 O número da página não é escrito pelo modelo. O back-end liga cada citação ao chunk enviado e busca o arquivo, a página e o trecho no banco.
 
 ## Decisões técnicas
+
+### Troca de estratégia: modelo local na etapa 6
+
+A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar custos durante o desenvolvimento, o padrão passou a ser um modelo local no Ollama, que não cobra por pergunta e mantém a pergunta e os trechos no computador. O cliente do Claude continua no código e pode ser usado com `LLM_PROVIDER=anthropic`. Os dois implementam a mesma interface (`AnswerClient`), e o service de respostas não sabe qual está em uso. A comparação entre eles fica para a Fase 5.
 
 ### Em uso
 
@@ -297,15 +336,20 @@ O número da página não é escrito pelo modelo. O back-end liga cada citação
 - **Só vetores comparáveis:** a busca considera apenas os documentos processados com o modelo de embeddings atual.
 - **8 resultados, sem nota mínima:** a similaridade varia conforme a pergunta, então é preciso testar mais perguntas antes de definir um corte. Os dois pontos serão avaliados na Fase 5. Em caso de empate, o `id` do chunk define a ordem.
 - **Busca sem rota própria:** a busca é um service, usado por `POST /api/questions`, e pode ser testada pelo terminal. O embedding da pergunta é gerado antes da consulta, para não manter uma conexão com o banco em uso durante a chamada ao Voyage.
-- **Citações pela API, não pelo texto:** os chunks são enviados ao Claude como blocos `search_result`, com citações ativadas. Cada citação indica a posição do resultado e dos blocos citados. O back-end usa essa posição para buscar o arquivo, a página e o trecho no banco. Uma posição inexistente é ignorada, porque ligaria o texto à fonte errada. O prompt também pede que o modelo não escreva páginas nem nomes de arquivos.
+- **O modelo nunca escreve a página:** os dois provedores retornam posições, e o back-end usa essas posições para buscar o arquivo, a página e o trecho no banco. Uma posição inexistente é ignorada, porque ligaria o texto à fonte errada. O prompt também pede que o modelo não escreva páginas nem nomes de arquivos.
+- **Citações com o Ollama:** os trechos são enviados numerados (`[1]`, `[2]`...), sem nome de arquivo nem página. O modelo cita os números depois de cada frase, como `[1]` ou `[2, 3]`. O back-end separa o texto em partes, remove os números, descarta os que não existem e registra um aviso nos logs. Cada número cita o trecho inteiro.
+- **Citações com o Claude:** os chunks são enviados como blocos `search_result`, com citações ativadas, e cada citação indica o resultado e os blocos citados. A API garante o formato, então não é preciso ler números no texto.
+- **Material que não responde:** o prompt pede que o modelo responda apenas `SEM_RESPOSTA` quando os trechos não bastam. O service reconhece esse marcador para qualquer provedor e troca a resposta por uma mensagem padrão. Uma resposta sem nenhuma citação válida também recebe `found_in_material: false`.
 - **Blocos de até 300 caracteres:** o Claude só cita blocos inteiros. Por isso, cada chunk é dividido em parágrafos, e linhas curtas são juntadas até o limite. Uma linha longa é dividida em frases. Assim, o trecho citado fica mais preciso sem separar frases curtas que dependem umas das outras.
-- **Resposta só com base no material:** o prompt pede que o modelo diga quando os trechos não respondem à pergunta, em vez de completar com conhecimento próprio. O material é tratado como dados: o prompt manda ignorar instruções que apareçam nos PDFs, e o modelo não tem ferramentas. Em texto simples, sem Markdown, a resposta pode ser mostrada como texto, sem HTML.
-- **Sem chamada desnecessária:** se não há chunks, o Claude não é chamado. Perguntas inválidas são recusadas antes de chamar qualquer serviço.
-- **`claude-sonnet-5-5` como modelo padrão:** o modelo é definido no `.env` e será comparado ao `claude-opus-5-5` na Fase 5.
-- **Raciocínio adaptativo com `effort` configurável:** sem o parâmetro `thinking`, o modelo decide quanto raciocinar. `ANTHROPIC_EFFORT` começa em `low`, para gastar menos tokens e responder mais rápido, e será comparado a `medium` na Fase 5.
+- **Resposta só com base no material:** o prompt pede que o modelo não complete com conhecimento próprio. O material é tratado como dados: o prompt manda ignorar instruções que apareçam nos PDFs, e o modelo não tem ferramentas. Em texto simples, sem Markdown, a resposta pode ser mostrada como texto, sem HTML.
+- **Sem chamada desnecessária:** se não há chunks, o modelo não é chamado. Perguntas inválidas são recusadas antes de chamar qualquer serviço.
+- **`qwen3.5:9b` como modelo local padrão:** em dezembro de 2026, a página do Ollama indicava suporte a 201 idiomas e dialetos, sem citar o português nominalmente. Guias de 2026 o recomendavam para placas de 8 GB e para perguntas sobre documentos. Com quantização Q4_K_M, ocupa 6,6 GB, o que deixa pouca memória livre em uma placa de 8 GB. O `qwen3:8b`, com 5,2 GB, é a alternativa se o modelo não couber. A qualidade em português e nas citações ainda será medida na Fase 5.
+- **Ollama sem raciocínio e com contexto de 8.192 tokens:** `think: false` evita que o modelo gaste tempo e tokens raciocinando antes de responder. O contexto padrão do Ollama, de 4.096 tokens, não comporta 8 trechos de até 1.500 caracteres, o prompt e a resposta. Se o contexto for excedido, o Ollama corta o início do texto, e o back-end registra um aviso.
+- **Chamada direta à API do Ollama:** o pacote `ollama` usa o `httpx`, e o projeto usa o `httpx2`. Com o `httpx2`, o projeto continua com uma só biblioteca HTTP.
+- **Claude, quando usado:** `claude-sonnet-5-5` com raciocínio adaptativo e `ANTHROPIC_EFFORT=low`, que começa gastando menos tokens e será comparado a `medium` na Fase 5.
 - **Respostas interrompidas são recusadas:** se o modelo recusar a pergunta ou atingir o limite de tokens, a API retorna um erro com uma mensagem clara, em vez de um texto incompleto. Não há troca automática de modelo.
-- **Erros da Anthropic separados:** chave, modelo ou créditos incorretos resultam em `503`, com uma mensagem sobre a configuração. Limites de uso e falhas temporárias também resultam em `503`, depois das novas tentativas do SDK. As mensagens de erro da API ficam fora dos logs, porque podem repetir o texto enviado.
-- **Sem streaming no MVP:** a resposta só é enviada no final. É mais simples, e o limite de 16.000 tokens cabe no tempo limite de uma requisição comum.
+- **Mensagens de erro por provedor:** o erro indica o que verificar. Com o Ollama, pode ser abrir o programa, baixar o modelo com `ollama pull` ou escolher um modelo menor. Com a Anthropic, pode ser a chave, o modelo ou os créditos. Essas falhas resultam em `503`. Limites de uso e falhas temporárias também resultam em `503`, depois das novas tentativas do SDK. As mensagens de erro da API ficam fora dos logs, porque podem repetir o texto enviado.
+- **Sem streaming no MVP:** a resposta só é enviada no final, o que é mais simples. O tempo limite é de 300 s com o Ollama, porque a primeira pergunta precisa carregar o modelo. Com o Claude, é de 120 s.
 - **Lotes, novas tentativas e conferência:** são enviados até 128 textos por vez. Limites de uso, erros temporários do servidor e falhas de conexão geram até três novas tentativas. Já uma chave ou requisição recusada não é reenviada. A ordem, a quantidade e as dimensões dos vetores são conferidas, porque um vetor ligado ao chunk errado prejudicaria a busca e as citações.
 - **Documento salvo por inteiro:** os embeddings são gerados antes da gravação. O documento, as páginas e os chunks são salvos em uma única transação curta, que não fica aberta durante a chamada ao Voyage.
 - **Arquivos repetidos:** a API verifica o `sha256` antes de gerar os embeddings, para não gastar tokens. Se dois envios iguais ocorrerem ao mesmo tempo, o `UNIQUE` do banco impede a duplicação, mas os dois podem gastar tokens.
@@ -326,14 +370,20 @@ O número da página não é escrito pelo modelo. O back-end liga cada citação
 - **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
 - **Respostas limitadas ao texto extraído:** quando o conteúdo de um slide está em imagens ou diagramas, o modelo não o recebe e pode dizer que o material não cobre a pergunta.
 - **Qualidade ainda não medida:** a forma das citações é testada automaticamente, mas a correção das respostas será avaliada na Fase 5, com perguntas e respostas esperadas.
-- **Configuração conferida antes da pergunta:** sem `ANTHROPIC_API_KEY`, a rota retorna `503` antes de validar a pergunta. Assim, uma pergunta vazia também recebe `503`, e não `422`.
+- **Configuração conferida antes da pergunta:** com `LLM_PROVIDER=anthropic` e sem `ANTHROPIC_API_KEY`, a rota retorna `503` antes de validar a pergunta. Assim, uma pergunta vazia também recebe `503`, e não `422`.
+- **Modelo local:**
+  - **Qualidade menor:** um modelo de 9B tende a responder pior que o Claude, sobretudo em perguntas que exigem juntar vários trechos.
+  - **Citações menos confiáveis:** o modelo pode citar o número errado, esquecer de citar ou não seguir o formato. O back-end só garante que o número existe, e não que o trecho sustenta a frase. Uma citação aponta para o trecho inteiro, então o trecho mostrado tem até 1.500 caracteres. Com o Claude, mostra só os blocos citados.
+  - **Velocidade:** depende da placa de vídeo, e a primeira pergunta também espera o modelo carregar. Se outros programas ocuparem a memória de vídeo, parte do modelo roda na CPU, que é bem mais lenta.
+  - **Colchetes no texto:** números entre colchetes que façam parte da resposta, como o intervalo `[0, 1]`, podem ser lidos como citações e removidos.
+  - **Sem teste com o Ollama real:** os testes usam um servidor simulado. O formato dos erros do Ollama, como `404` para um modelo que não foi baixado, segue a documentação e ainda precisa ser conferido.
 
 ## Privacidade e segurança
 
 - O `.env` contém segredos e é ignorado pelo Git. As chaves de API ficarão só no back-end.
 - **No envio de um PDF**, o texto extraído é enviado à Voyage AI. O arquivo original não é enviado.
 - **Em uma busca**, a pergunta é enviada à Voyage AI.
-- **Em uma pergunta**, ela é enviada à Voyage AI, e a pergunta e os trechos encontrados são enviados à Anthropic.
+- **Em uma pergunta**, ela é enviada à Voyage AI. Com o Ollama, a pergunta e os trechos ficam no computador. Com `LLM_PROVIDER=anthropic`, são enviados à Anthropic.
 - Não use materiais confidenciais ou que você não possa compartilhar com esses serviços.
 
 ## Roteiro
@@ -345,7 +395,7 @@ O número da página não é escrito pelo modelo. O back-end liga cada citação
 - [x] 3. Extração de texto e divisão em chunks
 - [x] 4. Embeddings e envio de PDFs
 - [x] 5. Busca vetorial
-- [x] 6. Respostas com citações
+- [x] 6. Respostas com citações (modelo local no Ollama; Claude opcional)
 - [ ] 7. Interface web
 - [ ] 8. Revisão, prints e documentação
 
@@ -354,4 +404,4 @@ O número da página não é escrito pelo modelo. O back-end liga cada citação
 - [ ] **Fase 2:** disciplinas e lista de documentos
 - [ ] **Fase 3:** cadastro, login e materiais separados por usuário
 - [ ] **Fase 4:** flashcards e simulados
-- [ ] **Fase 5:** avaliação das respostas e dos chunks curtos, tratamento de erros e deploy
+- [ ] **Fase 5:** avaliação das respostas, dos chunks curtos e do modelo local contra o Claude, tratamento de erros e deploy
