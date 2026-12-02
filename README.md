@@ -353,6 +353,7 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - **Lotes, novas tentativas e conferência:** são enviados até 128 textos por vez. Limites de uso, erros temporários do servidor e falhas de conexão geram até três novas tentativas. Já uma chave ou requisição recusada não é reenviada. A ordem, a quantidade e as dimensões dos vetores são conferidas, porque um vetor ligado ao chunk errado prejudicaria a busca e as citações.
 - **Documento salvo por inteiro:** os embeddings são gerados antes da gravação. O documento, as páginas e os chunks são salvos em uma única transação curta, que não fica aberta durante a chamada ao Voyage.
 - **Arquivos repetidos:** a API verifica o `sha256` antes de gerar os embeddings, para não gastar tokens. Se dois envios iguais ocorrerem ao mesmo tempo, o `UNIQUE` do banco impede a duplicação, mas os dois podem gastar tokens.
+- **`charset=utf-8` nas respostas JSON:** o padrão do JSON já é UTF-8, mas o `Invoke-RestMethod` do PowerShell 5.1 usa outra codificação quando o charset não é informado e mostra "autÃ´mato". Um middleware adiciona o charset a todas as respostas JSON, inclusive às de erro geradas pelo FastAPI.
 - **Erros separados do HTTP:** os services usam erros próprios, e `api/error_handlers.py` define o status de cada um. As mensagens de erro não mostram a chave nem o texto dos PDFs. O cliente do Voyage também não os registra nos logs.
 - **Processamento durante a requisição:** dispensa uma fila no MVP, mas a resposta só chega no final.
 - **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
@@ -405,3 +406,10 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - [ ] **Fase 3:** cadastro, login e materiais separados por usuário
 - [ ] **Fase 4:** flashcards e simulados
 - [ ] **Fase 5:** avaliação das respostas, dos chunks curtos e do modelo local contra o Claude, tratamento de erros e deploy
+
+### Casos registrados para a avaliação da Fase 5
+
+| Data | Configuração | Pergunta | O que aconteceu |
+|---|---|---|---|
+| 01/12/2026 | Busca com `voyage-4` | "Dê um exemplo de autômato finito determinístico" | Os slides 24 a 28, que só têm "Exemplo:", ocuparam as 5 primeiras posições da busca |
+| 02/12/2026 | Ollama com `qwen3.5:9b` | "O que é um autômato finito determinístico?" | A primeira frase citou corretamente a página 23. A segunda citou a página 42, que só tem o título "Definição de computação de autômato finito" |
