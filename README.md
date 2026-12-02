@@ -2,7 +2,7 @@
 
 Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs, a busca vetorial e as respostas com citações estão prontos na API. As respostas usam um modelo local no Ollama. A interface web ainda não foi implementada. Veja o [roteiro](#roteiro).
+> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs, a busca vetorial e as respostas com citações estão prontos na API. As respostas usam um modelo local no Ollama. A interface web permite enviar PDFs e fazer perguntas. Faltam a revisão final e os prints. Veja o [roteiro](#roteiro).
 
 ## Prints
 
@@ -22,12 +22,12 @@ _Os prints serão incluídos quando a interface estiver pronta._
 | Leitura de PDF | pypdfium2 | Extração e divisão em chunks prontas |
 | Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Geração no envio dos PDFs e na busca pronta |
 | Respostas | Modelo local no Ollama (`qwen3.5:9b`). Também aceita a API do Claude. | Respostas com citações prontas |
-| Front-end | React, Vite e TypeScript | Etapa 7 |
-| Ambiente e qualidade | Docker Compose, uv, pytest, Ruff e mypy | Configurados para o back-end |
+| Front-end | React 19, Vite 8 e TypeScript 6 | Envio de PDFs e perguntas prontos |
+| Ambiente e qualidade | Docker Compose; back-end: uv, pytest, Ruff e mypy; front-end: npm, Vitest, Testing Library, ESLint e Prettier | Configurados |
 
 ## Como rodar
 
-**Pré-requisitos:** Git e Docker com Docker Compose. Não é preciso instalar Python nem PostgreSQL.
+**Pré-requisitos:** Git e Docker com Docker Compose. Não é preciso instalar Python, Node.js nem PostgreSQL. Para fazer perguntas, também é preciso o [Ollama](#preparar-o-ollama).
 
 1. Clone o repositório e entre na pasta do projeto.
 2. Crie o arquivo `.env`:
@@ -50,12 +50,21 @@ _Os prints serão incluídos quando a interface estiver pronta._
    ```
 
 6. Acesse:
+   - **Aplicação:** <http://localhost:5173>
    - Verificação da API e do banco: <http://localhost:8001/api/health>
-   - Documentação interativa: <http://localhost:8001/docs>
+   - Documentação interativa da API: <http://localhost:8001/docs>
 
-O primeiro acesso pode falhar por alguns segundos, enquanto a API inicia. Se uma porta já estiver em uso, altere `BACKEND_PORT` ou `DB_PORT` no `.env` e execute o passo 4 de novo. Sempre que baixar uma versão com novas migrações, repita os passos 4 e 5.
+O primeiro acesso pode falhar por alguns segundos, enquanto a API inicia. Se uma porta já estiver em uso, altere `FRONTEND_PORT`, `BACKEND_PORT` ou `DB_PORT` no `.env` e execute o passo 4 de novo. Sempre que baixar uma versão com novas migrações, repita os passos 4 e 5.
 
 Depois de alterar o `.env`, execute `docker compose up -d`. O comando `docker compose restart` **não** carrega os novos valores.
+
+### Usar a aplicação
+
+1. Em <http://localhost:5173>, escolha um PDF e clique em **Enviar**. O processamento leva alguns segundos, e o texto é enviado à Voyage AI.
+2. Escreva uma pergunta e clique em **Perguntar**.
+3. Na resposta, cada número entre colchetes leva à fonte, com o arquivo, a página e o trecho usado. O texto sem fonte no material aparece com um sublinhado ondulado. Quando o material não responde à pergunta, aparece um aviso.
+
+As seções a seguir mostram como usar a API diretamente.
 
 ### Enviar um PDF
 
@@ -178,6 +187,7 @@ Use `--limit 3` para mudar o número de resultados, que é 8 por padrão. A simi
 
 ```bash
 docker compose logs -f backend   # acompanha os logs da API
+docker compose logs -f frontend  # acompanha os logs do Vite
 docker compose down              # encerra os contêineres e mantém os dados
 docker compose down -v           # encerra os contêineres e APAGA os dados do banco
 ```
@@ -207,6 +217,16 @@ docker compose exec backend ruff format --check .          # formatação
 docker compose exec backend mypy app tests                 # tipos
 ```
 
+No front-end:
+
+```bash
+docker compose exec frontend npm run check          # tipos, ESLint, formatação e testes
+docker compose exec frontend npm test               # só os testes
+docker compose exec frontend npx prettier --write src   # formata o código
+```
+
+Os testes do front-end simulam o `fetch` e não chamam o backend.
+
 Os testes automatizados não chamam o Voyage: usam um cliente falso ou um servidor simulado. Assim, não gastam tokens nem precisam de uma chave. Os testes de integração criam bancos temporários, com nomes terminados em `_test_main` e `_test_migrations`, e os apagam no final. O teste de `/api/health` é a exceção: ele usa o banco principal, mas só para leitura. Execute apenas um `pytest` por vez, porque os nomes dos bancos temporários são fixos.
 
 ### Migrações
@@ -232,15 +252,24 @@ docker run --rm -v "${PWD}/backend:/work" -w /work ghcr.io/astral-sh/uv:0.13.10-
 docker compose up -d --build
 ```
 
+No front-end, depois de editar o `frontend/package.json`, atualize o `package-lock.json` e reconstrua a imagem. Troque a data em `--before` por uma de duas semanas atrás:
+
+```powershell
+docker run --rm -u node -v "${PWD}/frontend:/app" -w /app node:26.13.1-trixie-slim npm install --package-lock-only --ignore-scripts --before=2026-11-18
+docker compose up -d --build frontend
+```
+
+O mesmo vale para mudanças em `vite.config.ts`, `tsconfig.json` e `eslint.config.js`. Só `src/` e `index.html` são atualizados sem reconstruir a imagem.
+
 ## Arquitetura
 
 ### Situação atual
 
 ```text
-Navegador ──HTTP──> FastAPI (backend) ──SQL──> PostgreSQL + pgvector (db)
-                           ├──HTTPS──> Voyage AI (embeddings)
-                           └──HTTP───> Ollama no Windows (respostas)
-                                       ou Anthropic, com LLM_PROVIDER=anthropic
+Navegador ──HTTP──> Vite (frontend) ──/api──> FastAPI (backend) ──SQL──> PostgreSQL + pgvector (db)
+                                                  ├──HTTPS──> Voyage AI (embeddings)
+                                                  └──HTTP───> Ollama no Windows (respostas)
+                                                              ou Anthropic, com LLM_PROVIDER=anthropic
 ```
 
 ```text
@@ -259,6 +288,16 @@ backend/
 └── tests/
     ├── unit/         # não usam o banco
     └── integration/  # usam o PostgreSQL
+
+frontend/
+├── src/
+│   ├── api.ts          # chamadas à API e tipos das respostas
+│   ├── App.tsx         # página e estado da pergunta
+│   ├── components/     # envio de PDF, pergunta e resposta, com os testes
+│   ├── test/           # configuração dos testes e fetch simulado
+│   └── styles.css      # estilos, com tema claro e escuro
+├── index.html
+└── vite.config.ts      # proxy para a API e configuração dos testes
 ```
 
 ### Modelo do banco
@@ -356,6 +395,15 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - **`charset=utf-8` nas respostas JSON:** o padrão do JSON já é UTF-8, mas o `Invoke-RestMethod` do PowerShell 5.1 usa outra codificação quando o charset não é informado e mostra "autÃ´mato". Um middleware adiciona o charset a todas as respostas JSON, inclusive às de erro geradas pelo FastAPI.
 - **Erros separados do HTTP:** os services usam erros próprios, e `api/error_handlers.py` define o status de cada um. As mensagens de erro não mostram a chave nem o texto dos PDFs. O cliente do Voyage também não os registra nos logs.
 - **Processamento durante a requisição:** dispensa uma fila no MVP, mas a resposta só chega no final.
+- **Front-end no Docker:** segue o padrão do back-end e dispensa instalar o Node.js. O servidor do Vite roda no contêiner, e `src/` é montado para que as mudanças apareçam na hora.
+- **Proxy do Vite para `/api`:** o navegador chama a API na mesma origem da página, e o Vite repassa as chamadas ao backend. Assim, não é preciso configurar CORS no FastAPI.
+- **Sem bibliotecas extras no front-end:** a página tem um só fluxo, então o estado fica em `useState` e as chamadas usam `fetch`. Rotas, gerenciamento de estado e cache de requisições podem entrar nas próximas fases, quando houver mais telas.
+- **Resposta mostrada como texto:** o React escapa o texto, e um teste confere que `<b>` no texto da resposta não vira HTML. O `white-space: pre-wrap` mantém as quebras de linha das listas.
+- **Marcação do texto sem fonte:** só partes com texto são sublinhadas. Espaços e quebras de linha entre frases não precisam de fonte. Quando o material não responde, aparece um aviso no lugar dos sublinhados.
+- **Validação também no navegador:** o tipo e o tamanho do arquivo e o tamanho da pergunta são conferidos antes do envio, para avisar mais cedo. O backend continua conferindo tudo.
+- **Mensagens de erro do backend:** a interface mostra o campo `detail` das respostas de erro. Os erros de validação do FastAPI, que vêm em inglês e em lista, viram uma mensagem genérica.
+- **Versões com pelo menos duas semanas:** o `package-lock.json` foi gerado com `npm install --before`, que só aceita versões publicadas até a data indicada. Pacotes recém-publicados são o alvo mais comum de ataques à cadeia de dependências. O comando `npm view --before` ignora a data, então as versões foram conferidas pelo lock.
+- **TypeScript 6, e não 7:** o `typescript-eslint` só aceita versões abaixo de 6.1.
 - **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
 - **Acesso local:** a API e o banco só aceitam conexões deste computador, pois ainda não há login. A API não é executada como root.
 
@@ -369,6 +417,9 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - **Limite de uso do Voyage:** em um teste com buscas seguidas, a quarta recebeu `429`, mesmo após as novas tentativas. O limite depende da conta. Nesse caso, espere pelo menos um minuto e tente de novo. Com as esperas e o tempo limite de 60 s por tentativa, uma busca pode demorar a falhar. Isso será revisto na Fase 5.
 - **Troca do modelo de embeddings:** mudar `EMBEDDING_MODEL` não atualiza os documentos já salvos, que deixam de aparecer na busca. Ainda não há um comando para gerar os embeddings de novo, e reenviar o mesmo PDF retorna `409`.
 - **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
+- **Front-end só em modo de desenvolvimento:** o build de produção funciona (`npm run build`), mas ainda não é servido. Isso faz parte do deploy, na Fase 5.
+- **Sem acompanhamento do progresso:** o envio de um PDF e uma resposta do modelo local podem levar vários segundos, e a página só mostra uma mensagem de espera. Não é possível cancelar.
+- **Alerta do `npm audit` sem correção aplicada:** em 02/12/2026, o `npm audit` apontou uma falha crítica no `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m). A falha só afeta o Windows, ao executar arquivos `.bat`. Aqui, o pacote é usado só pelo ESLint, que roda no contêiner Linux e não entra no build. A correção (7.1.0) saiu em 28/11, seguida de quatro novas versões em menos de 12 horas. A atualização deve ser revista depois de 12/12.
 - **Respostas limitadas ao texto extraído:** quando o conteúdo de um slide está em imagens ou diagramas, o modelo não o recebe e pode dizer que o material não cobre a pergunta.
 - **Qualidade ainda não medida:** a forma das citações é testada automaticamente, mas a correção das respostas será avaliada na Fase 5, com perguntas e respostas esperadas.
 - **Configuração conferida antes da pergunta:** com `LLM_PROVIDER=anthropic` e sem `ANTHROPIC_API_KEY`, a rota retorna `503` antes de validar a pergunta. Assim, uma pergunta vazia também recebe `503`, e não `422`.
@@ -397,7 +448,7 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - [x] 4. Embeddings e envio de PDFs
 - [x] 5. Busca vetorial
 - [x] 6. Respostas com citações (modelo local no Ollama; Claude opcional)
-- [ ] 7. Interface web
+- [x] 7. Interface web
 - [ ] 8. Revisão, prints e documentação
 
 ### Próximas fases
