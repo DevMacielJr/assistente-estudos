@@ -2,7 +2,7 @@
 
 Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs com embeddings e a busca vetorial estão prontos. Por enquanto, a busca só pode ser usada pelo terminal, e as respostas do Claude ainda não foram implementadas. Veja o [roteiro](#roteiro).
+> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs, a busca vetorial e as respostas com citações estão prontos na API. A interface web ainda não foi implementada. Veja o [roteiro](#roteiro).
 
 ## Prints
 
@@ -21,7 +21,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
 | Banco | PostgreSQL 17 e pgvector | Tabelas, migrações (Alembic) e busca vetorial prontas |
 | Leitura de PDF | pypdfium2 | Extração e divisão em chunks prontas |
 | Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Geração no envio dos PDFs e na busca pronta |
-| Respostas | API do Claude (`claude-sonnet-5-5`) | Etapa 6 |
+| Respostas | API do Claude (`claude-sonnet-5-5`, SDK `anthropic`) | Respostas com citações prontas |
 | Front-end | React, Vite e TypeScript | Etapa 7 |
 | Ambiente e qualidade | Docker Compose, uv, pytest, Ruff e mypy | Configurados para o back-end |
 
@@ -36,7 +36,7 @@ _Os prints serão incluídos quando a interface estiver pronta._
    cp .env.example .env
    ```
 
-3. No `.env`, troque o valor de `POSTGRES_PASSWORD` e preencha `VOYAGE_API_KEY`. Sem essa chave, a API funciona, mas o envio de PDFs e a busca não. Se a chave foi criada na plataforma do Voyage, e não no MongoDB Atlas, use `VOYAGE_BASE_URL=https://api.voyageai.com/v1`. A chave da Anthropic ainda não é necessária.
+3. No `.env`, troque o valor de `POSTGRES_PASSWORD` e preencha `VOYAGE_API_KEY`. Sem essa chave, a API funciona, mas o envio de PDFs e a busca não. Se a chave foi criada na plataforma do Voyage, e não no MongoDB Atlas, use `VOYAGE_BASE_URL=https://api.voyageai.com/v1`. Para fazer perguntas, preencha também `ANTHROPIC_API_KEY`, com uma chave do Console da Anthropic de uma conta com créditos.
 4. Inicie o projeto:
 
    ```bash
@@ -89,6 +89,46 @@ A resposta é enviada quando o processamento termina:
 | `422` | O PDF está corrompido, tem senha, não tem texto ou tem mais de 300 páginas. Também ocorre se nenhum arquivo for enviado. |
 | `502` | O Voyage recusou os dados ou enviou uma resposta inválida |
 | `503` | A chave ou o endereço do Voyage está incorreto, ou o serviço está indisponível ou no limite de uso |
+
+### Fazer uma pergunta
+
+> **Atenção:** a pergunta é enviada à Voyage AI. A pergunta e os trechos encontrados são enviados à Anthropic.
+
+Abra <http://localhost:8001/docs>, clique em `POST /api/questions` e em **Try it out**, escreva a pergunta e clique em **Execute**. No PowerShell, use um comando que envie o texto em UTF-8, para que os acentos cheguem corretamente:
+
+```powershell
+$body = [Text.Encoding]::UTF8.GetBytes('{"question": "O que é um autômato finito determinístico?"}')
+Invoke-RestMethod -Method Post -Uri http://localhost:8001/api/questions -ContentType "application/json; charset=utf-8" -Body $body | ConvertTo-Json -Depth 5
+```
+
+A resposta vem dividida em partes. Cada parte indica as fontes que a sustentam:
+
+```json
+{
+  "segments": [
+    {"text": "Um AFD é uma máquina de estados finitos sem saída", "source_ids": [1]},
+    {"text": ", com alguns estados marcados.", "source_ids": [1]}
+  ],
+  "sources": [
+    {
+      "id": 1,
+      "filename": "aula05.pdf",
+      "page": 23,
+      "excerpt": "Autômatos Finitos Determinísticos\n23\n• Máquina de estados finitos sem saída com estados\nmarcados."
+    }
+  ]
+}
+```
+
+Uma parte com `source_ids` vazio não tem fonte no material. A interface vai destacá-la.
+
+| Status | Motivo |
+|---|---|
+| `200` | A resposta foi gerada |
+| `409` | Nenhum PDF foi enviado |
+| `422` | A pergunta está vazia, passa de 1.000 caracteres ou não foi respondida pelo modelo |
+| `502` | A resposta ficou longa demais ou veio em formato inesperado |
+| `503` | Uma chave, o modelo ou os créditos estão incorretos, ou um serviço está indisponível ou no limite de uso |
 
 ### Testar a busca
 
@@ -164,8 +204,8 @@ docker compose up -d --build
 
 ```text
 Navegador ──HTTP──> FastAPI (backend) ──SQL──> PostgreSQL + pgvector (db)
-                           │
-                           └──HTTPS──> Voyage AI (embeddings)
+                           ├──HTTPS──> Voyage AI (embeddings)
+                           └──HTTPS──> Anthropic (respostas)
 ```
 
 ```text
@@ -174,12 +214,12 @@ backend/
 ├── app/
 │   ├── api/       # rotas HTTP e dependências
 │   ├── cli/       # comandos para o terminal
-│   ├── clients/   # serviços externos (Voyage)
+│   ├── clients/   # serviços externos (Voyage e Anthropic)
 │   ├── core/      # configurações e erros
 │   ├── db/        # conexão, sessões e modelos
 │   ├── repositories/  # consultas ao banco, inclusive a busca vetorial
 │   ├── schemas/   # formatos das respostas da API
-│   ├── services/  # processamento dos PDFs e busca
+│   ├── services/  # processamento dos PDFs, busca e respostas
 │   └── main.py    # criação da aplicação
 └── tests/
     ├── unit/         # não usam o banco
@@ -218,7 +258,7 @@ erDiagram
 
 O número de uma página não se repete no mesmo documento, e a posição de um chunk não se repete na mesma página. Excluir um documento também exclui suas páginas e seus chunks.
 
-### Fluxo planejado para a Fase 1
+### Fluxo
 
 A aplicação usará RAG (*Retrieval-Augmented Generation*): primeiro busca os trechos relevantes e depois gera a resposta com base neles.
 
@@ -227,7 +267,7 @@ Envio:    PDF → texto por página → chunks → embeddings → PostgreSQL
 Pergunta: pergunta → embedding → busca vetorial → Claude → resposta com fontes
 ```
 
-O número da página não será escrito pelo modelo. O back-end ligará cada citação ao chunk enviado e buscará a página no banco.
+O número da página não é escrito pelo modelo. O back-end liga cada citação ao chunk enviado e busca o arquivo, a página e o trecho no banco.
 
 ## Decisões técnicas
 
@@ -256,7 +296,16 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Busca exata por cosseno:** o operador `<=>` do pgvector compara a pergunta com todos os chunks, sem as perdas de um índice aproximado. Com 53 chunks, uma medição da consulta no banco levou cerca de 1 ms. Um índice HNSW só será adotado se as medições com mais dados justificarem.
 - **Só vetores comparáveis:** a busca considera apenas os documentos processados com o modelo de embeddings atual.
 - **8 resultados, sem nota mínima:** a similaridade varia conforme a pergunta, então é preciso testar mais perguntas antes de definir um corte. Os dois pontos serão avaliados na Fase 5. Em caso de empate, o `id` do chunk define a ordem.
-- **Busca sem rota própria:** a busca é um service, que será usado por `POST /api/questions` na etapa 6. Até lá, pode ser testada pelo terminal. O embedding da pergunta é gerado antes da consulta, para não manter uma conexão com o banco em uso durante a chamada ao Voyage.
+- **Busca sem rota própria:** a busca é um service, usado por `POST /api/questions`, e pode ser testada pelo terminal. O embedding da pergunta é gerado antes da consulta, para não manter uma conexão com o banco em uso durante a chamada ao Voyage.
+- **Citações pela API, não pelo texto:** os chunks são enviados ao Claude como blocos `search_result`, com citações ativadas. Cada citação indica a posição do resultado e dos blocos citados. O back-end usa essa posição para buscar o arquivo, a página e o trecho no banco. Uma posição inexistente é ignorada, porque ligaria o texto à fonte errada. O prompt também pede que o modelo não escreva páginas nem nomes de arquivos.
+- **Blocos de até 300 caracteres:** o Claude só cita blocos inteiros. Por isso, cada chunk é dividido em parágrafos, e linhas curtas são juntadas até o limite. Uma linha longa é dividida em frases. Assim, o trecho citado fica mais preciso sem separar frases curtas que dependem umas das outras.
+- **Resposta só com base no material:** o prompt pede que o modelo diga quando os trechos não respondem à pergunta, em vez de completar com conhecimento próprio. O material é tratado como dados: o prompt manda ignorar instruções que apareçam nos PDFs, e o modelo não tem ferramentas. Em texto simples, sem Markdown, a resposta pode ser mostrada como texto, sem HTML.
+- **Sem chamada desnecessária:** se não há chunks, o Claude não é chamado. Perguntas inválidas são recusadas antes de chamar qualquer serviço.
+- **`claude-sonnet-5-5` como modelo padrão:** o modelo é definido no `.env` e será comparado ao `claude-opus-5-5` na Fase 5.
+- **Raciocínio adaptativo com `effort` configurável:** sem o parâmetro `thinking`, o modelo decide quanto raciocinar. `ANTHROPIC_EFFORT` começa em `low`, para gastar menos tokens e responder mais rápido, e será comparado a `medium` na Fase 5.
+- **Respostas interrompidas são recusadas:** se o modelo recusar a pergunta ou atingir o limite de tokens, a API retorna um erro com uma mensagem clara, em vez de um texto incompleto. Não há troca automática de modelo.
+- **Erros da Anthropic separados:** chave, modelo ou créditos incorretos resultam em `503`, com uma mensagem sobre a configuração. Limites de uso e falhas temporárias também resultam em `503`, depois das novas tentativas do SDK. As mensagens de erro da API ficam fora dos logs, porque podem repetir o texto enviado.
+- **Sem streaming no MVP:** a resposta só é enviada no final. É mais simples, e o limite de 16.000 tokens cabe no tempo limite de uma requisição comum.
 - **Lotes, novas tentativas e conferência:** são enviados até 128 textos por vez. Limites de uso, erros temporários do servidor e falhas de conexão geram até três novas tentativas. Já uma chave ou requisição recusada não é reenviada. A ordem, a quantidade e as dimensões dos vetores são conferidas, porque um vetor ligado ao chunk errado prejudicaria a busca e as citações.
 - **Documento salvo por inteiro:** os embeddings são gerados antes da gravação. O documento, as páginas e os chunks são salvos em uma única transação curta, que não fica aberta durante a chamada ao Voyage.
 - **Arquivos repetidos:** a API verifica o `sha256` antes de gerar os embeddings, para não gastar tokens. Se dois envios iguais ocorrerem ao mesmo tempo, o `UNIQUE` do banco impede a duplicação, mas os dois podem gastar tokens.
@@ -264,10 +313,6 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Processamento durante a requisição:** dispensa uma fila no MVP, mas a resposta só chega no final.
 - **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
 - **Acesso local:** a API e o banco só aceitam conexões deste computador, pois ainda não há login. A API não é executada como root.
-
-### Planejadas para a Fase 1
-
-- **`claude-sonnet-5-5` como modelo padrão:** o modelo é definido no `.env` e será comparado ao `claude-opus-5-5` na Fase 5. Recusas e respostas cortadas pelo limite de tokens terão mensagens claras, sem troca automática de modelo.
 
 ## Limitações atuais
 
@@ -279,13 +324,16 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - **Limite de uso do Voyage:** em um teste com buscas seguidas, a quarta recebeu `429`, mesmo após as novas tentativas. O limite depende da conta. Nesse caso, espere pelo menos um minuto e tente de novo. Com as esperas e o tempo limite de 60 s por tentativa, uma busca pode demorar a falhar. Isso será revisto na Fase 5.
 - **Troca do modelo de embeddings:** mudar `EMBEDDING_MODEL` não atualiza os documentos já salvos, que deixam de aparecer na busca. Ainda não há um comando para gerar os embeddings de novo, e reenviar o mesmo PDF retorna `409`.
 - **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
+- **Respostas limitadas ao texto extraído:** quando o conteúdo de um slide está em imagens ou diagramas, o modelo não o recebe e pode dizer que o material não cobre a pergunta.
+- **Qualidade ainda não medida:** a forma das citações é testada automaticamente, mas a correção das respostas será avaliada na Fase 5, com perguntas e respostas esperadas.
+- **Configuração conferida antes da pergunta:** sem `ANTHROPIC_API_KEY`, a rota retorna `503` antes de validar a pergunta. Assim, uma pergunta vazia também recebe `503`, e não `422`.
 
 ## Privacidade e segurança
 
 - O `.env` contém segredos e é ignorado pelo Git. As chaves de API ficarão só no back-end.
 - **No envio de um PDF**, o texto extraído é enviado à Voyage AI. O arquivo original não é enviado.
 - **Em uma busca**, a pergunta é enviada à Voyage AI.
-- **Quando as respostas estiverem prontas**, a pergunta e os trechos encontrados também serão enviados à Anthropic.
+- **Em uma pergunta**, ela é enviada à Voyage AI, e a pergunta e os trechos encontrados são enviados à Anthropic.
 - Não use materiais confidenciais ou que você não possa compartilhar com esses serviços.
 
 ## Roteiro
@@ -297,7 +345,7 @@ O número da página não será escrito pelo modelo. O back-end ligará cada cit
 - [x] 3. Extração de texto e divisão em chunks
 - [x] 4. Embeddings e envio de PDFs
 - [x] 5. Busca vetorial
-- [ ] 6. Respostas com citações
+- [x] 6. Respostas com citações
 - [ ] 7. Interface web
 - [ ] 8. Revisão, prints e documentação
 
