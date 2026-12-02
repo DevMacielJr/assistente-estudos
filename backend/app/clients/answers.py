@@ -4,6 +4,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+# Resposta combinada com o modelo para quando os trechos não respondem à
+# pergunta. O service a reconhece, qualquer que seja o provedor.
+NO_ANSWER_MARKER = "SEM_RESPOSTA"
+
 
 @dataclass(frozen=True, slots=True)
 class SourceDocument:

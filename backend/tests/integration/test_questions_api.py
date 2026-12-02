@@ -8,7 +8,7 @@ from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
 from app.api import deps
-from app.clients.answers import AnswerPart, Citation, SourceDocument
+from app.clients.answers import NO_ANSWER_MARKER, AnswerPart, Citation, SourceDocument
 from app.core.config import Settings
 from app.core.errors import (
     AnswerError,
@@ -21,6 +21,7 @@ from app.core.errors import (
 from app.db.models import EMBEDDING_DIMENSIONS, Chunk, Document, Page
 from app.db.session import get_session
 from app.main import create_app
+from app.services.answering import NO_ANSWER_TEXT
 
 pytestmark = pytest.mark.integration
 
@@ -142,6 +143,7 @@ def test_answer_cites_page_and_excerpt_from_database(
 
     assert result["status"] == 200
     assert result["body"] == {
+        "found_in_material": True,
         "segments": [
             {"text": "Um AFD", "source_ids": [1]},
             {"text": " tem estados", "source_ids": [1, 2]},
@@ -198,7 +200,52 @@ def test_ignores_citation_to_nonexistent_position(
 
     result = ask(client)
 
-    assert result["body"] == {"segments": [{"text": "Texto", "source_ids": []}], "sources": []}
+    assert result["body"] == {
+        "found_in_material": False,
+        "segments": [{"text": "Texto", "source_ids": []}],
+        "sources": [],
+    }
+
+
+@pytest.mark.usefixtures("saved_material")
+@pytest.mark.parametrize(
+    "parts",
+    [
+        pytest.param([AnswerPart(NO_ANSWER_MARKER, [])], id="so-o-marcador"),
+        pytest.param(
+            [AnswerPart("Talvez seja isso", [Citation(0, 0, 1)]), AnswerPart(NO_ANSWER_MARKER, [])],
+            id="marcador-com-texto-citado",
+        ),
+    ],
+)
+def test_marker_means_the_material_does_not_answer(
+    client: TestClient, answer_client: FakeAnswerClient, parts: list[AnswerPart]
+) -> None:
+    answer_client.parts = parts
+
+    result = ask(client)
+
+    assert result["status"] == 200
+    assert result["body"] == {
+        "found_in_material": False,
+        "segments": [{"text": NO_ANSWER_TEXT, "source_ids": []}],
+        "sources": [],
+    }
+
+
+@pytest.mark.usefixtures("saved_material")
+def test_answer_without_any_citation_is_not_found_in_material(
+    client: TestClient, answer_client: FakeAnswerClient
+) -> None:
+    answer_client.parts = [AnswerPart("Resposta de conhecimento geral.", [])]
+
+    result = ask(client)
+
+    assert result["body"] == {
+        "found_in_material": False,
+        "segments": [{"text": "Resposta de conhecimento geral.", "source_ids": []}],
+        "sources": [],
+    }
 
 
 def test_without_material_the_model_is_not_called(
@@ -256,6 +303,7 @@ def test_missing_anthropic_key_returns_clear_error_before_any_request(
     settings = Settings(
         voyage_api_key=SecretStr("chave-falsa"),
         voyage_base_url="https://voyage.invalid/v1",
+        llm_provider="anthropic",
         anthropic_api_key=SecretStr(""),
     )
     monkeypatch.setattr(deps, "get_settings", lambda: settings)
@@ -267,3 +315,21 @@ def test_missing_anthropic_key_returns_clear_error_before_any_request(
 
     assert result["status"] == 503
     assert "ANTHROPIC_API_KEY" in str(result["body"])
+
+
+@pytest.mark.usefixtures("saved_material")
+def test_ollama_offline_returns_clear_error(
+    db_session: Session, embedding_client: FakeEmbeddingClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Usa o cliente real do Ollama, apontando para um endereço que não existe
+    settings = Settings(llm_provider="ollama", ollama_base_url="http://ollama.invalid:11434")
+    monkeypatch.setattr(deps, "get_settings", lambda: settings)
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: db_session
+    app.dependency_overrides[deps.get_embedding_client] = lambda: embedding_client
+
+    with TestClient(app) as client:
+        result = ask(client)
+
+    assert result["status"] == 503
+    assert "Ollama" in str(result["body"])

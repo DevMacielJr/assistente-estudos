@@ -24,5 +24,7 @@ class SourceResponse(BaseModel):
 
 
 class AnswerResponse(BaseModel):
+    # Falso se o material não responde ou se a resposta não cita nenhum trecho
+    found_in_material: bool
     segments: list[SegmentResponse]
     sources: list[SourceResponse]

@@ -25,7 +25,13 @@ class Settings(BaseSettings):
     voyage_base_url: str = "https://ai.mongodb.com/v1"
     embedding_model: str = "voyage-4"
 
-    # A chave pode ficar vazia: só as perguntas precisam dela
+    # Gerador das respostas: um modelo local no Ollama ou o Claude
+    llm_provider: Literal["ollama", "anthropic"] = "ollama"
+    # O backend roda no Docker. Este nome aponta para o computador que o executa.
+    ollama_base_url: str = "http://host.docker.internal:11434"
+    ollama_model: str = "qwen3.5:9b"
+
+    # Só é necessária com LLM_PROVIDER=anthropic
     anthropic_api_key: SecretStr = SecretStr("")
     anthropic_model: str = "claude-sonnet-5-5"
     # Profundidade do raciocínio. Valores maiores gastam mais tokens e tempo.

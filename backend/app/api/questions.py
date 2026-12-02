@@ -34,6 +34,7 @@ def ask_question(
     """Responde com base no material enviado e indica as fontes."""
     answer = answering.answer_question(session, embedding_client, answer_client, body.question)
     return AnswerResponse(
+        found_in_material=answer.found_in_material,
         segments=[
             SegmentResponse(text=segment.text, source_ids=segment.source_ids)
             for segment in answer.segments

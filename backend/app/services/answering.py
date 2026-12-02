@@ -6,7 +6,13 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from app.clients.answers import AnswerClient, AnswerPart, Citation, SourceDocument
+from app.clients.answers import (
+    NO_ANSWER_MARKER,
+    AnswerClient,
+    AnswerPart,
+    Citation,
+    SourceDocument,
+)
 from app.clients.embeddings import EmbeddingClient
 from app.core.errors import NoMaterialError
 from app.repositories.chunks import FoundChunk
@@ -17,6 +23,8 @@ logger = logging.getLogger(__name__)
 # O modelo cita blocos inteiros. Blocos menores deixam os trechos citados mais
 # precisos, mas blocos muito pequenos separam frases que dependem umas das outras.
 MAX_BLOCK_CHARS = 300
+
+NO_ANSWER_TEXT = "O material enviado não traz informações para responder a esta pergunta."
 
 _PARAGRAPH_BREAK = re.compile(r"\n\s*\n")
 _SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+")
@@ -45,6 +53,11 @@ class Answer:
     segments: list[AnswerSegment]
     sources: list[AnswerSource]
 
+    @property
+    def found_in_material(self) -> bool:
+        """Falso se o material não responde ou se nenhuma citação é válida."""
+        return bool(self.sources)
+
 
 def answer_question(
     session: Session,
@@ -70,7 +83,14 @@ def answer_question(
         for chunk, blocks in zip(found, blocks_by_source, strict=True)
     ]
     parts = answer_client.answer(question.strip(), sources)
-    return _build_answer(parts, found, blocks_by_source)
+    if any(NO_ANSWER_MARKER in part.text for part in parts):
+        # O marcador vale para a resposta toda, mesmo com outro texto junto
+        return Answer(segments=[AnswerSegment(text=NO_ANSWER_TEXT, source_ids=[])], sources=[])
+
+    answer = _build_answer(parts, found, blocks_by_source)
+    if not answer.found_in_material:
+        logger.warning("A resposta não tem nenhuma citação válida")
+    return answer
 
 
 def split_into_blocks(text: str, max_chars: int = MAX_BLOCK_CHARS) -> list[str]:

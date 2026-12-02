@@ -24,6 +24,9 @@ services:
   backend:
     build: ./backend
     env_file: .env
+    # O Docker Desktop já cria este nome. No Linux, esta linha o cria.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       # Na rede do Compose, o nome do serviço é o endereço do banco
       POSTGRES_HOST: db

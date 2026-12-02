@@ -116,17 +116,21 @@ class AnswerError(AppError):
 
 
 class AnswerNotConfiguredError(AnswerError):
-    def __init__(self) -> None:
+    """``message`` permite que cada provedor diga o que verificar."""
+
+    def __init__(self, message: str | None = None) -> None:
         super().__init__(
-            "O serviço de respostas não está configurado corretamente. Verifique "
-            "ANTHROPIC_API_KEY e ANTHROPIC_MODEL no arquivo .env e os créditos da conta."
+            message
+            or "O gerador de respostas não está configurado corretamente. "
+            "Verifique LLM_PROVIDER e as configurações do provedor no arquivo .env."
         )
 
 
 class AnswerUnavailableError(AnswerError):
-    def __init__(self) -> None:
+    def __init__(self, message: str | None = None) -> None:
         super().__init__(
-            "O serviço de respostas está indisponível ou atingiu o limite de uso. "
+            message
+            or "O gerador de respostas está indisponível ou ocupado. "
             "Tente novamente em alguns minutos."
         )
 

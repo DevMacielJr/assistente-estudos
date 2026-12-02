@@ -33,6 +33,11 @@ def test_missing_password_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
         Settings()
 
 
+def test_rejects_unknown_llm_provider() -> None:
+    with pytest.raises(ValidationError, match="llm_provider"):
+        Settings(llm_provider="outro")
+
+
 def test_rejects_unknown_effort() -> None:
     with pytest.raises(ValidationError, match="anthropic_effort"):
         Settings(anthropic_effort="altissimo")
