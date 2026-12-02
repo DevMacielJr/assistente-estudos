@@ -31,3 +31,8 @@ def test_missing_password_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(ValidationError, match="postgres_password"):
         Settings()
+
+
+def test_rejects_unknown_effort() -> None:
+    with pytest.raises(ValidationError, match="anthropic_effort"):
+        Settings(anthropic_effort="altissimo")

@@ -2,7 +2,7 @@
 
 from fastapi import FastAPI
 
-from app.api import documents, health
+from app.api import documents, health, questions
 from app.api.error_handlers import register_error_handlers
 
 
@@ -12,6 +12,7 @@ def create_app() -> FastAPI:
     register_error_handlers(application)
     application.include_router(health.router, prefix="/api")
     application.include_router(documents.router, prefix="/api")
+    application.include_router(questions.router, prefix="/api")
     return application
 
 

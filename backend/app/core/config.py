@@ -1,6 +1,7 @@
 """Configurações da aplicação, lidas das variáveis de ambiente."""
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings
@@ -23,6 +24,12 @@ class Settings(BaseSettings):
     # Voyage usam https://api.voyageai.com/v1.
     voyage_base_url: str = "https://ai.mongodb.com/v1"
     embedding_model: str = "voyage-4"
+
+    # A chave pode ficar vazia: só as perguntas precisam dela
+    anthropic_api_key: SecretStr = SecretStr("")
+    anthropic_model: str = "claude-sonnet-5-5"
+    # Profundidade do raciocínio. Valores maiores gastam mais tokens e tempo.
+    anthropic_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
 
     @property
     def database_url(self) -> URL:

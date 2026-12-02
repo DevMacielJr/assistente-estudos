@@ -101,3 +101,48 @@ class EmbeddingUnavailableError(EmbeddingError):
 class EmbeddingResponseError(EmbeddingError):
     def __init__(self) -> None:
         super().__init__("O serviço de embeddings não conseguiu processar o texto.")
+
+
+# --- Respostas ---
+
+
+class NoMaterialError(AppError):
+    def __init__(self) -> None:
+        super().__init__("Nenhum material foi encontrado. Envie um PDF antes de perguntar.")
+
+
+class AnswerError(AppError):
+    """Base dos erros do serviço de respostas."""
+
+
+class AnswerNotConfiguredError(AnswerError):
+    def __init__(self) -> None:
+        super().__init__(
+            "O serviço de respostas não está configurado corretamente. Verifique "
+            "ANTHROPIC_API_KEY e ANTHROPIC_MODEL no arquivo .env e os créditos da conta."
+        )
+
+
+class AnswerUnavailableError(AnswerError):
+    def __init__(self) -> None:
+        super().__init__(
+            "O serviço de respostas está indisponível ou atingiu o limite de uso. "
+            "Tente novamente em alguns minutos."
+        )
+
+
+class AnswerRefusedError(AnswerError):
+    def __init__(self) -> None:
+        super().__init__("O modelo não respondeu a esta pergunta. Tente reformulá-la.")
+
+
+class AnswerTooLongError(AnswerError):
+    def __init__(self) -> None:
+        super().__init__(
+            "A resposta ficou longa demais e foi interrompida. Tente uma pergunta mais específica."
+        )
+
+
+class AnswerResponseError(AnswerError):
+    def __init__(self) -> None:
+        super().__init__("O serviço de respostas não conseguiu gerar uma resposta.")

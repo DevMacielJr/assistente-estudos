@@ -4,12 +4,18 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from app.core.errors import (
+    AnswerNotConfiguredError,
+    AnswerRefusedError,
+    AnswerResponseError,
+    AnswerTooLongError,
+    AnswerUnavailableError,
     AppError,
     DuplicateDocumentError,
     EmbeddingNotConfiguredError,
     EmbeddingResponseError,
     EmbeddingUnavailableError,
     FileTooLargeError,
+    NoMaterialError,
     PdfError,
     QuestionError,
     UnsupportedFileTypeError,
@@ -25,6 +31,12 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     EmbeddingResponseError: status.HTTP_502_BAD_GATEWAY,
     EmbeddingNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
     EmbeddingUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    NoMaterialError: status.HTTP_409_CONFLICT,
+    AnswerRefusedError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    AnswerTooLongError: status.HTTP_502_BAD_GATEWAY,
+    AnswerResponseError: status.HTTP_502_BAD_GATEWAY,
+    AnswerNotConfiguredError: status.HTTP_503_SERVICE_UNAVAILABLE,
+    AnswerUnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
