@@ -46,5 +46,20 @@ services:
       db:
         condition: service_healthy
 
+  frontend:
+    build: ./frontend
+    environment:
+      # Na rede do Compose, o Vite repassa /api ao serviço do backend
+      API_PROXY_TARGET: http://backend:8000
+      WATCH_POLLING: "true"
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      # Mudanças em package.json, no lock ou nas configurações exigem --build
+      - ./frontend/src:/app/src
+      - ./frontend/index.html:/app/index.html
+    depends_on:
+      - backend
+
 volumes:
   db_data:
