@@ -1,7 +1,7 @@
 import { useState, type SubmitEvent } from "react";
 
 // Mesmo limite do backend
-export const MAX_QUESTION_CHARS = 1000;
+const MAX_QUESTION_CHARS = 1000;
 
 interface QuestionFormProps {
   loading: boolean;
