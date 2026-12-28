@@ -1,35 +1,42 @@
 # Assistente de Estudos com IA
 
-Aplicação para fazer perguntas sobre PDFs das disciplinas, como slides, apostilas e listas. As respostas se baseiam no material enviado e **citam o arquivo, a página e o trecho usados**.
+Aplicação web para estudar com os PDFs das disciplinas, como slides, apostilas e listas. Você envia o material e faz perguntas em português. As respostas se baseiam só no material enviado e **citam o arquivo, a página e o trecho usados**. Quando o material não responde à pergunta, a aplicação avisa, em vez de inventar.
 
-> 🚧 **Em desenvolvimento.** A estrutura inicial, as tabelas do banco, a extração de texto, o envio de PDFs, a busca vetorial e as respostas com citações estão prontos na API. As respostas usam um modelo local no Ollama. A interface web permite enviar PDFs e fazer perguntas. Faltam a revisão final e os prints. Veja o [roteiro](#roteiro).
+Por trás, há um pipeline de RAG (*Retrieval-Augmented Generation*): o texto dos PDFs vira embeddings no PostgreSQL com pgvector, a pergunta busca os trechos mais próximos, e um modelo local no Ollama escreve a resposta citando esses trechos. A Fase 1 (MVP) está concluída. Veja os [próximos passos](#próximos-passos).
+
+- **Citações conferidas pelo back-end:** o modelo cita trechos numerados, e o back-end liga cada número ao chunk salvo. O modelo nunca escreve a página.
+- **Modelo local ou Claude:** as respostas usam o Ollama por padrão, sem custo por pergunta. A API do Claude pode ser ativada pelo `.env`.
+- **Qualidade:** 261 testes no back-end (pytest, com bancos temporários) e 20 no front-end (Vitest), além de Ruff, mypy, ESLint e Prettier.
 
 ## Prints
 
-_Os prints serão incluídos quando a interface estiver pronta._
+![Tela depois do envio de um PDF de notas de aula, com o número de páginas e de trechos salvos](docs/images/upload.png)
 
-<!--
-![Envio de PDF](docs/images/upload.png)
-![Resposta com fontes](docs/images/resposta.png)
--->
+![Resposta sobre autômatos finitos com a citação [1] e a fonte: arquivo, página 23 e trecho usado](docs/images/resposta.png)
 
 ## Tecnologias
 
-| Camada | Tecnologia | Situação |
-|---|---|---|
-| Back-end | Python 3.13 e FastAPI | Estrutura pronta |
-| Banco | PostgreSQL 17 e pgvector | Tabelas, migrações (Alembic) e busca vetorial prontas |
-| Leitura de PDF | pypdfium2 | Extração e divisão em chunks prontas |
-| Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) | Geração no envio dos PDFs e na busca pronta |
-| Respostas | Modelo local no Ollama (`qwen3.5:9b`). Também aceita a API do Claude. | Respostas com citações prontas |
-| Front-end | React 19, Vite 8 e TypeScript 6 | Envio de PDFs e perguntas prontos |
-| Ambiente e qualidade | Docker Compose; back-end: uv, pytest, Ruff e mypy; front-end: npm, Vitest, Testing Library, ESLint e Prettier | Configurados |
+| Camada | Tecnologia |
+|---|---|
+| Back-end | Python 3.13, FastAPI e SQLAlchemy |
+| Banco | PostgreSQL 17 com pgvector e migrações com Alembic |
+| Leitura de PDF | pypdfium2 |
+| Embeddings | Voyage AI (`voyage-4`, 1024 dimensões) |
+| Respostas | Modelo local no Ollama (`qwen3.5:9b`) ou API do Claude |
+| Front-end | React 19, Vite 8 e TypeScript 6 |
+| Ambiente e qualidade | Docker Compose; back-end: uv, pytest, Ruff e mypy; front-end: npm, Vitest, Testing Library, ESLint e Prettier |
 
 ## Como rodar
 
 **Pré-requisitos:** Git e Docker com Docker Compose. Não é preciso instalar Python, Node.js nem PostgreSQL. Para fazer perguntas, também é preciso o [Ollama](#preparar-o-ollama).
 
-1. Clone o repositório e entre na pasta do projeto.
+1. Clone o repositório e entre na pasta do projeto:
+
+   ```bash
+   git clone https://github.com/DevMacielJr/assistente-estudos.git
+   cd assistente-estudos
+   ```
+
 2. Crie o arquivo `.env`:
 
    ```bash
@@ -161,7 +168,7 @@ A resposta vem dividida em partes. Cada parte indica as fontes que a sustentam:
 }
 ```
 
-Uma parte com `source_ids` vazio não tem fonte no material. A interface vai destacá-la. `found_in_material` é `false` quando o modelo diz que o material não responde ou quando a resposta não cita nenhum trecho válido. No primeiro caso, a resposta é sempre: "O material enviado não traz informações para responder a esta pergunta."
+Uma parte com `source_ids` vazio não tem fonte no material. A interface a destaca com um sublinhado ondulado. `found_in_material` é `false` quando o modelo diz que o material não responde ou quando a resposta não cita nenhum trecho válido. No primeiro caso, a resposta é sempre: "O material enviado não traz informações para responder a esta pergunta."
 
 A primeira pergunta pode demorar mais, porque o Ollama precisa carregar o modelo. Ele fica na memória por 5 minutos após o último uso.
 
@@ -334,7 +341,7 @@ O número de uma página não se repete no mesmo documento, e a posição de um 
 
 ### Fluxo
 
-A aplicação usará RAG (*Retrieval-Augmented Generation*): primeiro busca os trechos relevantes e depois gera a resposta com base neles.
+A aplicação usa RAG: primeiro busca os trechos relevantes e depois gera a resposta com base neles.
 
 ```text
 Envio:    PDF → texto por página → chunks → embeddings → PostgreSQL
@@ -402,7 +409,7 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - **Marcação do texto sem fonte:** só partes com texto são sublinhadas. Espaços e quebras de linha entre frases não precisam de fonte. Quando o material não responde, aparece um aviso no lugar dos sublinhados.
 - **Validação também no navegador:** o tipo e o tamanho do arquivo e o tamanho da pergunta são conferidos antes do envio, para avisar mais cedo. O backend continua conferindo tudo.
 - **Mensagens de erro do backend:** a interface mostra o campo `detail` das respostas de erro. Os erros de validação do FastAPI, que vêm em inglês e em lista, viram uma mensagem genérica.
-- **Versões com pelo menos duas semanas:** o `package-lock.json` foi gerado com `npm install --before`, que só aceita versões publicadas até a data indicada. Pacotes recém-publicados são o alvo mais comum de ataques à cadeia de dependências. O comando `npm view --before` ignora a data, então as versões foram conferidas pelo lock.
+- **Versões com pelo menos duas semanas:** o `package-lock.json` foi gerado com `npm install --before`, que só aceita versões publicadas até a data indicada. Pacotes recém-publicados são o alvo mais comum de ataques à cadeia de dependências. O comando `npm view --before` ignora a data, então as versões foram conferidas pelo lock. Em 28/12/2026, o `cross-spawn` passou para a 7.1.2 e o `minimatch` para a 11.0.13, com `npm update --before=2026-12-14`, o que resolveu os alertas do `npm audit` (uma falha crítica que só afeta o Windows e outra baixa). Os dois pacotes são usados só pelo ESLint.
 - **TypeScript 6, e não 7:** o `typescript-eslint` só aceita versões abaixo de 6.1.
 - **Dependências reproduzíveis:** o `uv.lock` registra as versões exatas, e a instalação falha se ele estiver desatualizado.
 - **Acesso local:** a API e o banco só aceitam conexões deste computador, pois ainda não há login. A API não é executada como root.
@@ -419,7 +426,6 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - **Número da página:** é a posição no PDF, que pode ser diferente do número impresso.
 - **Front-end só em modo de desenvolvimento:** o build de produção funciona (`npm run build`), mas ainda não é servido. Isso faz parte do deploy, na Fase 5.
 - **Sem acompanhamento do progresso:** o envio de um PDF e uma resposta do modelo local podem levar vários segundos, e a página só mostra uma mensagem de espera. Não é possível cancelar.
-- **Alerta do `npm audit` sem correção aplicada:** em 02/12/2026, o `npm audit` apontou uma falha crítica no `cross-spawn` 7.0.6 (GHSA-ghv9-86vm-4v8m). A falha só afeta o Windows, ao executar arquivos `.bat`. Aqui, o pacote é usado só pelo ESLint, que roda no contêiner Linux e não entra no build. A correção (7.1.0) saiu em 28/11, seguida de quatro novas versões em menos de 12 horas. A atualização deve ser revista depois de 12/12.
 - **Respostas limitadas ao texto extraído:** quando o conteúdo de um slide está em imagens ou diagramas, o modelo não o recebe e pode dizer que o material não cobre a pergunta.
 - **Qualidade ainda não medida:** a forma das citações é testada automaticamente, mas a correção das respostas será avaliada na Fase 5, com perguntas e respostas esperadas.
 - **Configuração conferida antes da pergunta:** com `LLM_PROVIDER=anthropic` e sem `ANTHROPIC_API_KEY`, a rota retorna `503` antes de validar a pergunta. Assim, uma pergunta vazia também recebe `503`, e não `422`.
@@ -427,12 +433,13 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
   - **Qualidade menor:** um modelo de 9B tende a responder pior que o Claude, sobretudo em perguntas que exigem juntar vários trechos.
   - **Citações menos confiáveis:** o modelo pode citar o número errado, esquecer de citar ou não seguir o formato. O back-end só garante que o número existe, e não que o trecho sustenta a frase. Uma citação aponta para o trecho inteiro, então o trecho mostrado tem até 1.500 caracteres. Com o Claude, mostra só os blocos citados.
   - **Velocidade:** depende da placa de vídeo, e a primeira pergunta também espera o modelo carregar. Se outros programas ocuparem a memória de vídeo, parte do modelo roda na CPU, que é bem mais lenta.
+  - **Respostas que variam:** a temperatura padrão do modelo é usada, então a mesma pergunta pode receber respostas diferentes. Em um teste, a primeira de seis tentativas disse que o material não respondia, e as outras cinco citaram a página certa.
   - **Colchetes no texto:** números entre colchetes que façam parte da resposta, como o intervalo `[0, 1]`, podem ser lidos como citações e removidos.
-  - **Sem teste com o Ollama real:** os testes usam um servidor simulado. O formato dos erros do Ollama, como `404` para um modelo que não foi baixado, segue a documentação e ainda precisa ser conferido.
+  - **Erros do Ollama conferidos só em parte:** os testes automatizados usam um servidor simulado. Em 28/12/2026, as mensagens de modelo não baixado e de Ollama fechado foram conferidas com o Ollama real. Os outros erros seguem a documentação.
 
 ## Privacidade e segurança
 
-- O `.env` contém segredos e é ignorado pelo Git. As chaves de API ficarão só no back-end.
+- O `.env` contém segredos e é ignorado pelo Git. As chaves de API ficam só no back-end.
 - **No envio de um PDF**, o texto extraído é enviado à Voyage AI. O arquivo original não é enviado.
 - **Em uma busca**, a pergunta é enviada à Voyage AI.
 - **Em uma pergunta**, ela é enviada à Voyage AI. Com o Ollama, a pergunta e os trechos ficam no computador. Com `LLM_PROVIDER=anthropic`, são enviados à Anthropic.
@@ -449,9 +456,9 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 - [x] 5. Busca vetorial
 - [x] 6. Respostas com citações (modelo local no Ollama; Claude opcional)
 - [x] 7. Interface web
-- [ ] 8. Revisão, prints e documentação
+- [x] 8. Revisão, prints e documentação
 
-### Próximas fases
+### Próximos passos
 
 - [ ] **Fase 2:** disciplinas e lista de documentos
 - [ ] **Fase 3:** cadastro, login e materiais separados por usuário
@@ -464,3 +471,6 @@ A etapa 6 foi implementada primeiro com a API do Claude. Depois, para evitar cus
 |---|---|---|---|
 | 01/12/2026 | Busca com `voyage-4` | "Dê um exemplo de autômato finito determinístico" | Os slides 24 a 28, que só têm "Exemplo:", ocuparam as 5 primeiras posições da busca |
 | 02/12/2026 | Ollama com `qwen3.5:9b` | "O que é um autômato finito determinístico?" | A primeira frase citou corretamente a página 23. A segunda citou a página 42, que só tem o título "Definição de computação de autômato finito" |
+| 28/12/2026 | Ollama com `qwen3.5:9b` | "O que é um autômato finito determinístico?" | Em 5 de 6 tentativas, `found_in_material` foi `true`, com uma frase citando a página 23. A primeira, com o modelo ainda carregando, levou 2 min 9 s e respondeu que o material não trazia a informação, mesmo com a página 23 em primeiro lugar na busca. Com o modelo carregado, as respostas levaram de 1 a 2 s |
+| 28/12/2026 | Ollama com `qwen3.5:9b` | "Qual é a capital da Austrália?" | `found_in_material` foi `false`, com a mensagem padrão, em 2 s. Duas tentativas anteriores receberam `503` porque o Voyage atingiu o limite de uso |
+| 28/12/2026 | Ollama com `qwen3.5:9b` em uma RTX 4060 de 8 GB | Durante as perguntas acima | O `ollama ps` mostrou `12%/88% CPU/GPU`, com 6,4 GB e contexto de 8.192 tokens. A placa estava com 7,7 GB em uso, dividida com outros programas abertos. Falta medir com a placa livre |
